@@ -1,12 +1,26 @@
 import { z } from "zod";
 
+// - cloudflare_access / local_noauth: self-hosted, identity comes from outside
+//   the app (an Access JWT, or a fixed local admin); no accounts of its own.
+// - hosted: OpenSEO Cloud. Better Auth accounts plus the hosted business
+//   services: billing, transactional email, Turnstile, Google sign-in, telemetry.
+// - password: self-hosted with the app's own accounts (the Docker
+//   standalone edition and the Cloudflare self-host). Better Auth accounts
+//   (email and password, organizations, invitations, API keys) with none of
+//   the hosted business services; the first visitor creates the
+//   administrator's account and invitations add the rest.
+// - oauth: self-hosted instance authenticated by OpenID Connect sign-in
+//   against the operator's own IdP, one isolated workspace per account
+//   (spec 016).
 export const AUTH_MODES = [
   "cloudflare_access",
   "local_noauth",
   "hosted",
-  // Self-hosted instance authenticated by OpenID Connect sign-in against
-  // the operator's own IdP (spec 016).
+  "password",
   "oauth",
+  // Behind an Every App gateway, which signs each request's identity and
+  // holds the provider keys (docs/maintainers/every-app.md).
+  "everyapp",
 ] as const;
 
 type AuthMode = (typeof AUTH_MODES)[number];
@@ -36,31 +50,54 @@ export function isHostedAuthMode(value: string | null | undefined) {
   return getAuthMode(value) === "hosted";
 }
 
-/** Deployments whose users hold real Better Auth sessions: hosted (the
- *  vendor SaaS) and oauth (self-hosted OAuth sign-in). Shared seams — session
- *  user resolution, the API-key plugin — key off this predicate. Everything
- *  hosted-only (Loops email, Turnstile, billing, hosted org UI) keeps keying
- *  off isHostedAuthMode. */
-export function isSessionAuthMode(value: string | null | undefined) {
+// True when the app runs its own accounts (sessions, organizations,
+// invitations, API keys): hosted, password, and oauth modes. Gate billing,
+// email, and other OpenSEO Cloud services on isHostedAuthMode, never on this.
+export function usesBetterAuth(value: string | null | undefined) {
   const mode = getAuthMode(value);
-  return mode === "hosted" || mode === "oauth";
+  return mode === "hosted" || mode === "password" || mode === "oauth";
+}
+
+// The client bundle inlines AUTH_MODE at build time (vite envPrefix), so a
+// deployment must build and run with the same value. The standalone Docker
+// image is built once and picks its mode when it starts, so the server records
+// its runtime mode per request (server.ts) and prints it into the document
+// (__root.tsx) for the browser; both sides prefer that value and fall back to
+// the build-time one, which is what every other deployment still relies on.
+declare global {
+  // `var` is how a property of globalThis is declared.
+  var __OPENSEO_AUTH_MODE__: string | undefined;
+}
+
+export function setRuntimeAuthMode(value: string | undefined) {
+  globalThis.__OPENSEO_AUTH_MODE__ = value;
+}
+
+export function getClientAuthMode() {
+  return getAuthMode(
+    globalThis.__OPENSEO_AUTH_MODE__ ?? import.meta.env.AUTH_MODE,
+  );
+}
+
+export function runtimeAuthModeScript() {
+  return `globalThis.__OPENSEO_AUTH_MODE__=${JSON.stringify(getClientAuthMode())}`;
+}
+
+export function isEveryAppAuthMode(value: string | null | undefined) {
+  return getAuthMode(value) === "everyapp";
 }
 
 export function isHostedClientAuthMode() {
-  // This is an explicit deploy-time contract: the operator must keep the
-  // client build-time AUTH_MODE aligned with the server runtime AUTH_MODE.
-  // We accept that tradeoff to avoid a startup round-trip just to ask the
-  // backend which auth UI to render. Hosted deployments must therefore set
-  // AUTH_MODE=hosted in both the client build environment and the runtime.
-  return isHostedAuthMode(import.meta.env.AUTH_MODE);
+  return getClientAuthMode() === "hosted";
 }
 
-/** Client mirror of isSessionAuthMode, same deploy-time contract: the client
- *  bundle must be built with the same AUTH_MODE the server runs. Gates the
- *  sign-in flow (redirect to /sign-in, provider buttons); hosted-only chrome
- *  keeps using isHostedClientAuthMode. */
-export function isSessionClientAuthMode() {
-  return isSessionAuthMode(import.meta.env.AUTH_MODE);
+export function usesBetterAuthClient() {
+  return usesBetterAuth(getClientAuthMode());
+}
+
+export function isEveryAppClientAuthMode() {
+  // Same build-time contract as isHostedClientAuthMode above.
+  return isEveryAppAuthMode(import.meta.env.AUTH_MODE);
 }
 
 export function isEmailVerificationBypassed() {
@@ -68,5 +105,11 @@ export function isEmailVerificationBypassed() {
   // verification and never marks users emailVerified, so the client must treat
   // the session as verified too — otherwise route guards and /verify-email
   // bounce each other in an infinite redirect loop.
-  return import.meta.env.BYPASS_EMAIL_VERIFICATION === "true";
+  // Password mode has no email transport: accounts are created in the browser
+  // (first visitor, invitation links) or by the operator and never confirm an
+  // address.
+  return (
+    import.meta.env.BYPASS_EMAIL_VERIFICATION === "true" ||
+    getClientAuthMode() === "password"
+  );
 }

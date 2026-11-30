@@ -22,6 +22,8 @@ services:
       - OPENSEO_TELEMETRY_DISABLED=${OPENSEO_TELEMETRY_DISABLED:-}
       - DO_NOT_TRACK=${DO_NOT_TRACK:-}
       - DATAFORSEO_API_KEY=${DATAFORSEO_API_KEY}
+      # Optional: buy DataForSEO calls through treg.to instead of your own key.
+      - TREG_API_TOKEN=${TREG_API_TOKEN:-}
       # Optional: alternative SEO providers (rank tracking and volumes
       # without DataForSEO). env_file already forwards every .env value;
       # these explicit entries keep the provider surface discoverable next
@@ -48,6 +50,7 @@ services:
       - YANDEX_OAUTH_CLIENT_ID=${YANDEX_OAUTH_CLIENT_ID:-}
       - YANDEX_OAUTH_CLIENT_SECRET=${YANDEX_OAUTH_CLIENT_SECRET:-}
       # Optional: AI features (SAM, the in-app SEO agent)
+      - OPENROUTER_BASE_URL=${OPENROUTER_BASE_URL:-}
       - OPENROUTER_MODEL=${OPENROUTER_MODEL:-}
       - VITE_SHOW_DEVTOOLS=false
     ports:

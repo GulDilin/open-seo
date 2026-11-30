@@ -2,9 +2,10 @@ import { queryClient } from "@/client/tanstack-db/queryClient";
 import { googleConnectionOptions } from "@/client/features/integrations/googleProviders";
 import { createFileRoute } from "@tanstack/react-router";
 import { GoogleConnectionCard } from "@/client/features/integrations/GoogleConnectionCard";
+import { CrawlerAccessSettings } from "@/client/features/settings/CrawlerAccessSettings";
+import { EmbedSettings } from "@/client/features/embeds/EmbedSettings";
 import { YandexConnectionCard } from "@/client/features/integrations/YandexConnectionCard";
 import { BingConnectionCard } from "@/client/features/bing/BingConnectionCard";
-import { CrawlerAccessSettings } from "@/client/features/settings/CrawlerAccessSettings";
 import { IndexNowSettings } from "@/client/features/settings/IndexNowSettings";
 
 export const Route = createFileRoute(
@@ -38,6 +39,8 @@ function ProjectIntegrationsRoute() {
         <GoogleConnectionCard provider="ga4" projectId={projectId} />
       </section>
 
+      <EmbedSettings projectId={projectId} />
+
       <section id="yandex-webmaster" className="scroll-mt-6">
         <YandexConnectionCard projectId={projectId} />
       </section>
@@ -45,6 +48,7 @@ function ProjectIntegrationsRoute() {
       <section id="bing-webmaster" className="scroll-mt-6">
         <BingConnectionCard projectId={projectId} />
       </section>
+
       <IndexNowSettings projectId={projectId} />
 
       <CrawlerAccessSettings projectId={projectId} />

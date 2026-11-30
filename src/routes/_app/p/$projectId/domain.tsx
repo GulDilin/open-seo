@@ -3,6 +3,7 @@ import {
   stripSearchParams,
   useNavigate,
 } from "@tanstack/react-router";
+import { pageHead } from "@/client/lib/pageHead";
 import { DomainOverviewPage } from "@/client/features/domain/DomainOverviewPage";
 import { useSeoProviderSetup } from "@/client/components/ProviderRequiredBadge";
 import {
@@ -44,6 +45,7 @@ const DEFAULT_DOMAIN_SEARCH = {
 } as const;
 
 export const Route = createFileRoute("/_app/p/$projectId/domain")({
+  head: () => pageHead("Domain Overview"),
   validateSearch: domainSearchSchema,
   search: {
     middlewares: [stripSearchParams(DEFAULT_DOMAIN_SEARCH)],

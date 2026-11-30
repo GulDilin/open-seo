@@ -1,7 +1,9 @@
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, ExternalLink } from "lucide-react";
+import { useState } from "react";
+import { AlertTriangle, ExternalLink, Info } from "lucide-react";
 import { AppBanner } from "@/client/layout/AppBanner";
 import { dataforseoHelpLinkOptions } from "@/client/navigation/items";
+import { isEveryAppClientAuthMode } from "@/lib/auth-mode";
 import { Button } from "@/client/components/ui/button";
 import {
   Dialog,
@@ -32,10 +34,21 @@ function SeoApiStatusBanners({
     <>
       {shouldShowSeoApiWarning ? (
         <AppBanner variant="warning" icon={icon}>
-          Setup needed: connect an SEO data provider (DataForSEO key, or Serper
-          / Yandex / Bright Data / Google Ads) to use OpenSEO features. See the
-          quick steps on the {helpLink}.
-        </AppBanner>
+          {isEveryAppClientAuthMode() ? (
+            <>
+              DataForSEO isn&apos;t set up on your Every App gateway yet. An
+              owner or admin sets it with{" "}
+              <code>pnpm everyapp secret set DATAFORSEO_API_KEY</code>, or{" "}
+              <code>TREG_API_TOKEN</code> to use treg instead. Steps on the{" "}
+              {helpLink}.
+            </>
+          ) : (
+            <>
+              Setup needed: connect an SEO data provider (DataForSEO key, or
+              Serper / Yandex / Bright Data / Google Ads) to use OpenSEO
+              features. See the quick steps on the {helpLink}.
+            </>
+          )}        </AppBanner>
       ) : null}
 
       {seoApiKeyStatusError ? (
@@ -48,7 +61,48 @@ function SeoApiStatusBanners({
   );
 }
 
+const DOCKER_MOVE_URL =
+  "https://github.com/every-app/open-seo/blob/main/docs/SELF_HOSTING_DOCKER.md#move-from-the-old-docker-image";
+const DOCKER_MOVE_DISMISSED_KEY = "openseo:docker-move-dismissed";
+
+// The old single-container Docker image builds the app at startup with this
+// flag set (deploy/docker/Dockerfile), so only its users see the notice.
+function LegacyDockerBanner() {
+  const [dismissed, setDismissed] = useState(
+    () => localStorage.getItem(DOCKER_MOVE_DISMISSED_KEY) === "1",
+  );
+  if (import.meta.env.VITE_OPENSEO_LEGACY_DOCKER !== "true" || dismissed) {
+    return null;
+  }
+  return (
+    <AppBanner variant="info" icon={<Info className="size-4 shrink-0" />}>
+      A new OpenSEO Docker setup starts in seconds and supports accounts. This
+      image keeps getting updates, and moving keeps your data.{" "}
+      <a
+        href={DOCKER_MOVE_URL}
+        target="_blank"
+        rel="noreferrer"
+        className="font-medium text-primary underline-offset-4 hover:underline"
+      >
+        How to move
+      </a>{" "}
+      ·{" "}
+      <button
+        type="button"
+        className="font-medium text-primary underline-offset-4 hover:underline"
+        onClick={() => {
+          localStorage.setItem(DOCKER_MOVE_DISMISSED_KEY, "1");
+          setDismissed(true);
+        }}
+      >
+        Dismiss
+      </button>
+    </AppBanner>
+  );
+}
+
 function MissingSeoSetupModal({ onClose }: { onClose: () => void }) {
+  const everyApp = isEveryAppClientAuthMode();
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-w-lg">
@@ -57,12 +111,21 @@ function MissingSeoSetupModal({ onClose }: { onClose: () => void }) {
             <AlertTriangle className="size-5" />
           </div>
           <div className="space-y-2">
-            <DialogTitle>One quick setup step</DialogTitle>
+            <DialogTitle>
+              {everyApp
+                ? "DataForSEO isn't set up yet"
+                : "One quick setup step"}
+            </DialogTitle>
             <DialogDescription>
-              Connect an SEO data provider to start using OpenSEO — a DataForSEO
-              key, or Serper / Yandex Search API / Bright Data / Google Ads
-              credentials.
-            </DialogDescription>
+              {everyApp ? (
+                <>
+                  An owner or admin sets it on your Every App gateway with{" "}
+                  <code>pnpm everyapp secret set DATAFORSEO_API_KEY</code>, or{" "}
+                  <code>TREG_API_TOKEN</code> to use treg instead.
+                </>
+              ) : (
+                "Connect an SEO data provider to start using OpenSEO — a DataForSEO key, or Serper / Yandex Search API / Bright Data / Google Ads credentials."
+              )}            </DialogDescription>
           </div>
         </DialogHeader>
         <DialogFooter>
@@ -82,4 +145,4 @@ function MissingSeoSetupModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-export { MissingSeoSetupModal, SeoApiStatusBanners };
+export { LegacyDockerBanner, MissingSeoSetupModal, SeoApiStatusBanners };

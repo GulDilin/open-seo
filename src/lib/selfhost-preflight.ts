@@ -1,15 +1,12 @@
-import { AUTH_MODES } from "@/lib/auth-mode";
 import {
   SEO_PROVIDER_CREDENTIALS,
   SEO_PROVIDER_IDS,
   type ProviderId,
 } from "@/shared/search-engines";
+import { checkAuthMode } from "./selfhost-preflight-auth";
 import {
-  isHttpsOrLocalhostUrl,
-  isHttpsUrl,
   looksLikeDataForSeoKey,
   MIN_BETTER_AUTH_SECRET_LENGTH,
-  validateTeamDomain,
 } from "@/shared/selfhost-checks";
 
 // Startup preflight for self-host containers: validate the environment BEFORE
@@ -47,143 +44,28 @@ function get(env: EnvRecord, name: string): string | undefined {
   return value ? value : undefined;
 }
 
-function checkAuthMode(env: EnvRecord, items: PreflightItem[]): void {
-  const rawMode = get(env, "AUTH_MODE");
-
-  if (rawMode && !(AUTH_MODES as readonly string[]).includes(rawMode)) {
-    items.push({
-      key: "auth",
-      name: "AUTH_MODE",
-      level: "fail",
-      message: `"${rawMode}" is not a valid AUTH_MODE. Valid values: ${AUTH_MODES.join(", ")}.`,
-    });
-    return;
-  }
-
-  const mode = rawMode ?? "cloudflare_access";
-
-  if (mode === "local_noauth") {
-    items.push({
-      key: "auth",
-      name: "AUTH_MODE",
-      level: "ok",
-      message:
-        "local_noauth — no auth, single admin user. Do not expose publicly without your own auth in front.",
-    });
-    return;
-  }
-
-  if (mode === "hosted") {
-    const missing = [
-      "BETTER_AUTH_URL",
-      "BETTER_AUTH_SECRET",
-      "GOOGLE_CLIENT_ID",
-      "GOOGLE_CLIENT_SECRET",
-    ].filter((name) => !get(env, name));
-    items.push(
-      missing.length
-        ? {
-            key: "auth",
-            name: "AUTH_MODE",
-            level: "fail",
-            message: `hosted mode requires ${missing.join(", ")}.`,
-          }
-        : { key: "auth", name: "AUTH_MODE", level: "ok", message: "hosted" },
-    );
-    return;
-  }
-
-  if (mode === "oauth") {
-    // oauth mode (spec 016): the instance authenticates users against the
-    // operator's own OpenID Connect IdP. Failures name the exact missing
-    // variable so a half-configured switch never silently re-opens (or
-    // bricks) the instance.
-    const missing: string[] = [];
-    for (const name of [
-      "BETTER_AUTH_URL",
-      "BETTER_AUTH_SECRET",
-      "OAUTH_SIGNIN_ISSUER",
-      "OAUTH_SIGNIN_CLIENT_ID",
-      "OAUTH_SIGNIN_CLIENT_SECRET",
-    ]) {
-      if (!get(env, name)) missing.push(name);
-    }
-    const baseUrl = get(env, "BETTER_AUTH_URL");
-    if (baseUrl && !isHttpsOrLocalhostUrl(baseUrl)) {
-      missing.push("BETTER_AUTH_URL (must be https, or http://localhost)");
-    }
-    const issuer = get(env, "OAUTH_SIGNIN_ISSUER");
-    if (issuer && !isHttpsUrl(issuer)) {
-      missing.push("OAUTH_SIGNIN_ISSUER (must be https)");
-    }
-    const secret = get(env, "BETTER_AUTH_SECRET");
-    if (secret && secret.length < MIN_BETTER_AUTH_SECRET_LENGTH) {
-      missing.push(
-        `BETTER_AUTH_SECRET (at least ${MIN_BETTER_AUTH_SECRET_LENGTH} characters)`,
-      );
-    }
-    items.push(
-      missing.length
-        ? {
-            key: "auth",
-            name: "AUTH_MODE",
-            level: "fail",
-            message: `oauth mode requires ${missing.join(", ")}. See docs/SELF_HOSTING_DOCKER.md.`,
-          }
-        : {
-            key: "auth",
-            name: "AUTH_MODE",
-            level: "ok",
-            message: `oauth — OIDC sign-in via ${issuer}`,
-          },
-    );
-    return;
-  }
-
-  // cloudflare_access (explicit or defaulted)
-  const teamDomain = get(env, "TEAM_DOMAIN");
-  const policyAud = get(env, "POLICY_AUD");
-  const modeLabel = rawMode
-    ? "cloudflare_access"
-    : "cloudflare_access (default — AUTH_MODE is unset)";
-
-  if (!teamDomain || !policyAud) {
-    const missing = [
-      teamDomain ? null : "TEAM_DOMAIN",
-      policyAud ? null : "POLICY_AUD",
-    ]
-      .filter(Boolean)
-      .join(" and ");
-    items.push({
-      key: "auth",
-      name: "AUTH_MODE",
-      level: "fail",
-      message: `${modeLabel} requires ${missing}. See docs/SELF_HOSTING_CLOUDFLARE.md — or set AUTH_MODE=oauth for OAuth sign-in (docs/SELF_HOSTING_DOCKER.md), or AUTH_MODE=local_noauth for a private, no-auth deployment.`,
-    });
-    return;
-  }
-
-  const teamDomainResult = validateTeamDomain(teamDomain);
-  if (!teamDomainResult.ok) {
-    items.push({
-      key: "auth",
-      name: "TEAM_DOMAIN",
-      level: "fail",
-      message: teamDomainResult.message,
-    });
-    return;
-  }
-
-  items.push({
-    key: "auth",
-    name: "AUTH_MODE",
-    level: "ok",
-    message: modeLabel,
-  });
-}
-
 function checkDataForSeo(env: EnvRecord, items: PreflightItem[]): void {
+  if (get(env, "AUTH_MODE") === "everyapp") {
+    items.push({
+      key: "dataforseo",
+      name: "DATAFORSEO_API_KEY",
+      level: "info",
+      message:
+        "Held by the Every App gateway. An admin sets it with `pnpm everyapp secret set DATAFORSEO_API_KEY`.",
+    });
+    return;
+  }
   const key = get(env, "DATAFORSEO_API_KEY");
+
+  if (!key && get(env, "TREG_API_TOKEN")) {
+    items.push({
+      key: "dataforseo",
+      name: "TREG_API_TOKEN",
+      level: "ok",
+      message: "Set — DataForSEO calls go through treg.",
+    });
+    return;
+  }
 
   if (!key) {
     items.push({
@@ -191,7 +73,7 @@ function checkDataForSeo(env: EnvRecord, items: PreflightItem[]): void {
       name: "DATAFORSEO_API_KEY",
       level: "warn",
       message:
-        "Not set — all SEO data features will be unavailable until it is. It is the base64 of your DataForSEO login:password (NOT the dashboard API key). See docs/DATAFORSEO_API_KEY.md.",
+        "Not set — all SEO data features will be unavailable until it is (or until TREG_API_TOKEN is). It is the base64 of your DataForSEO login:password (NOT the dashboard API key). See docs/DATAFORSEO_API_KEY.md.",
     });
     return;
   }
@@ -220,7 +102,15 @@ function checkOptionalFeatures(env: EnvRecord, items: PreflightItem[]): void {
   const clientSecret = get(env, "GOOGLE_CLIENT_SECRET");
   const betterAuthSecret = get(env, "BETTER_AUTH_SECRET");
 
-  if (clientId || clientSecret) {
+  if (get(env, "AUTH_MODE") === "everyapp") {
+    items.push({
+      key: "gsc",
+      name: "Search Console",
+      level: "info",
+      message:
+        "Held by the Every App gateway: an owner or admin adds a Google OAuth client once (pasted in Manage workspace → Providers, or `pnpm everyapp secret set GOOGLE_WORKSPACE_CLIENT_ID GOOGLE_WORKSPACE_CLIENT_SECRET`; redirect URI https://<gateway>/connect/google-workspace/callback), and Search Console and Analytics connect through it. OpenSEO's own Google client and callbacks are off in this mode.",
+    });
+  } else if (clientId || clientSecret) {
     if (!clientId || !clientSecret) {
       items.push({
         key: "gsc",
@@ -300,37 +190,53 @@ function checkOptionalFeatures(env: EnvRecord, items: PreflightItem[]): void {
   }
 
   items.push(
-    get(env, "OPENROUTER_API_KEY")
+    get(env, "AUTH_MODE") === "everyapp"
       ? {
-          key: "ai",
-          name: "AI features",
-          level: "ok",
-          message: "OPENROUTER_API_KEY set",
-        }
-      : {
           key: "ai",
           name: "AI features",
           level: "info",
           message:
-            "OPENROUTER_API_KEY not set (optional) — SAM, the in-app SEO agent, is disabled.",
-        },
+            "OpenRouter comes from the Every App gateway. An admin sets it with `pnpm everyapp secret set OPENROUTER_API_KEY`.",
+        }
+      : get(env, "OPENROUTER_API_KEY")
+        ? {
+            key: "ai",
+            name: "AI features",
+            level: "ok",
+            message: "OPENROUTER_API_KEY set",
+          }
+        : {
+            key: "ai",
+            name: "AI features",
+            level: "info",
+            message:
+              "OPENROUTER_API_KEY not set (optional) — SAM, the in-app SEO agent, is disabled.",
+          },
   );
 
   items.push(
-    get(env, "CONTEXT_API_KEY")
+    get(env, "AUTH_MODE") === "everyapp"
       ? {
-          key: "rendering",
-          name: "JavaScript rendering",
-          level: "ok",
-          message: "CONTEXT_API_KEY set",
-        }
-      : {
           key: "rendering",
           name: "JavaScript rendering",
           level: "info",
           message:
-            'CONTEXT_API_KEY not set (optional) — on Docker the site audit "Render JavaScript" option is disabled; on Cloudflare, Browser Run renders without a fallback.',
-        },
+            "Context.dev comes from the Every App gateway (optional: audits run unrendered without it). An admin sets it with `pnpm everyapp secret set CONTEXT_API_KEY`.",
+        }
+      : get(env, "CONTEXT_API_KEY")
+        ? {
+            key: "rendering",
+            name: "JavaScript rendering",
+            level: "ok",
+            message: "CONTEXT_API_KEY set",
+          }
+        : {
+            key: "rendering",
+            name: "JavaScript rendering",
+            level: "info",
+            message:
+              'CONTEXT_API_KEY not set (optional) — on Docker the site audit "Render JavaScript" option is disabled; on Cloudflare, Browser Run renders without a fallback.',
+          },
   );
 }
 

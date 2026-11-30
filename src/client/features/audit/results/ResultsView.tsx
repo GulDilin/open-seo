@@ -1,12 +1,15 @@
 import { MetricsTable } from "@/client/components/MetricsTable";
-import { useMemo, type ReactNode } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 import { ShieldAlert } from "lucide-react";
 import {
   exportIssues,
   exportPages,
   exportPerformance,
 } from "@/client/features/audit/results/export";
-import type { AuditResultsData } from "@/client/features/audit/results/types";
+import type {
+  AuditLighthouseRow,
+  AuditResultsData,
+} from "@/client/features/audit/results/types";
 import { isLighthouseFailure } from "@/client/features/audit/results/AuditResultsTableFilterLogic";
 import {
   IssuesView,
@@ -14,6 +17,7 @@ import {
 } from "@/client/features/audit/results/IssuesView";
 import { PagesTable } from "@/client/features/audit/results/PagesTable";
 import { ShopifyCrawlWarning } from "@/client/features/audit/results/ShopifyCrawlWarning";
+import { ShopifyRateLimitAlert } from "@/client/features/audit/results/ShopifyRateLimitAlert";
 import { RenderingWarnings } from "@/client/features/audit/results/RenderingWarnings";
 import { PerformanceTable } from "@/client/features/audit/results/ResultsTables";
 import {
@@ -30,6 +34,7 @@ import {
 } from "@/client/components/ui/alert";
 import { DataTableTabs } from "@/client/components/table/DataTableToolbar";
 import { TabsTrigger } from "@/client/components/ui/tabs";
+import { AuditStatus } from "@/shared/audit-status";
 
 type ResultsTab = "issues" | "pages" | "performance";
 
@@ -38,75 +43,98 @@ export function ResultsView({
   data,
   onTabChange,
   tab,
-  siteBlocked,
 }: {
   projectId: string;
   data: AuditResultsData;
   tab: string;
   onTabChange: (tab: ResultsTab) => void;
-  /** The page already says bot protection blocked the whole site. */
-  siteBlocked: boolean;
 }) {
-  const { audit, pages, lighthouse, issues } = data;
-  const crawlStopped = issues.some(
-    (issue) => issue.issueType === "crawl-rate-limited",
+  const { audit, lighthouse, issueGroups } = data;
+  const auditRef = { projectId, auditId: audit.id };
+  const crawlStopped = issueGroups.some(
+    (group) => group.issueType === "crawl-rate-limited",
   );
   const hasPerformanceTab = lighthouse.length > 0;
   const activeTab =
     tab === "performance" && !hasPerformanceTab ? "issues" : tab;
-  const stats = useResultStats(pages, lighthouse);
-  const blockedCount = useMemo(
-    () => pages.filter((page) => page.fetchClass === "blocked").length,
-    [pages],
-  );
-  const rateLimitedCount = useMemo(
-    () => pages.filter((page) => page.fetchClass === "rate_limited").length,
-    [pages],
-  );
+  const lighthouseSummary = useLighthouseSummary(lighthouse);
+  // Mirrors the server's sample eligibility: pages the crawler actually read
+  // (not blocked or rate limited) are the ones Lighthouse could sample.
+  const checkedPages = new Set(lighthouse.map((row) => row.pageId)).size;
+  const eligiblePages =
+    data.pageCount -
+    data.fetchClassCounts.blocked -
+    data.fetchClassCounts.rate_limited;
+  const blockedCount = data.fetchClassCounts.blocked;
+  const rateLimitedCount = data.fetchClassCounts.rate_limited;
 
-  // Shopify stores get their own notice instead of the generic advice.
-  const shopifyLimited =
-    audit.config.sitePlatform === "shopify" &&
-    (blockedCount > 0 || rateLimitedCount > 0 || crawlStopped);
+  // Shopify stores get their own notices instead of the generic advice: one
+  // for pages it rate limited, and the signature setup for a crawl it only
+  // blocked.
+  const isShopify = audit.config.sitePlatform === "shopify";
+  const shopifyRateLimited = isShopify && rateLimitedCount > 0;
+  const shopifyBlocked = isShopify && !shopifyRateLimited && blockedCount > 0;
+  const shopifyNotice = shopifyRateLimited || shopifyBlocked;
 
   const tabs = (
     <ResultsHeader
-      issueCount={issues.length}
-      pageCount={pages.length}
+      issueCount={data.issueCount}
+      pageCount={data.pageCount}
       lighthouseCount={lighthouse.length}
       hasPerformanceTab={hasPerformanceTab}
       activeTab={activeTab}
       onTabChange={onTabChange}
       onExport={(format) => {
         if (activeTab === "performance") {
-          exportPerformance(lighthouse, pages, format);
+          exportPerformance(lighthouse, format);
           return;
         }
         if (activeTab === "issues") {
-          exportIssues(issues, format);
+          exportIssues(auditRef, format);
           return;
         }
-        exportPages(pages, format);
+        exportPages(auditRef, format);
       }}
     />
   );
 
+  const excludePaths = audit.config.excludePaths ?? [];
+
   return (
     <>
-      {shopifyLimited && (
-        <ShopifyCrawlWarning
+      {excludePaths.length > 0 && (
+        <p className="text-sm text-muted-foreground">
+          This audit skipped pages matching{" "}
+          {excludePaths.map((path, index) => (
+            <Fragment key={path}>
+              {index > 0 && ", "}
+              <code>{path}</code>
+            </Fragment>
+          ))}
+          . The orphan page check didn't run, because links from skipped pages
+          aren't known.
+        </p>
+      )}
+
+      {shopifyRateLimited && (
+        <ShopifyRateLimitAlert
           projectId={projectId}
           audit={audit}
-          throttled={rateLimitedCount > 0 || crawlStopped}
+          rateLimitedCount={rateLimitedCount}
         />
       )}
 
-      {!shopifyLimited && !siteBlocked && blockedCount > 0 && (
+      {shopifyBlocked && (
+        <ShopifyCrawlWarning projectId={projectId} audit={audit} />
+      )}
+
+      {!shopifyNotice && blockedCount > 0 && (
         <Alert variant="warning">
           <ShieldAlert />
           <AlertTitle>
-            Bot protection blocked our crawler on {blockedCount}{" "}
-            {blockedCount === 1 ? "page" : "pages"}.
+            {audit.status === AuditStatus.Refused && rateLimitedCount === 0
+              ? "This site's bot protection blocked our crawler."
+              : `Bot protection blocked our crawler on ${blockedCount} ${blockedCount === 1 ? "page" : "pages"}.`}
           </AlertTitle>
           <AlertDescription>
             <BotProtectionAdvice
@@ -117,7 +145,7 @@ export function ResultsView({
         </Alert>
       )}
 
-      {!shopifyLimited && (rateLimitedCount > 0 || crawlStopped) && (
+      {!shopifyNotice && (rateLimitedCount > 0 || crawlStopped) && (
         <Alert variant="warning">
           <ShieldAlert />
           <AlertTitle>
@@ -127,10 +155,19 @@ export function ResultsView({
           </AlertTitle>
           <AlertDescription>
             {crawlStopped
-              ? "The requested cooldown exceeded the audit time limit, so some URLs were left unvisited. This report is incomplete. "
+              ? "The site kept refusing pages, so some URLs were left unvisited. This report is incomplete. "
               : "Pages that returned 429 Too Many Requests could not be audited. "}
             Re-run the audit after the rate limit resets, or ask the site owner
-            to allow the "OpenSEO-Audit" crawler.
+            to allow the{" "}
+            <a
+              className="underline underline-offset-4"
+              href="https://openseo.so/docs/crawler"
+              target="_blank"
+              rel="noreferrer"
+            >
+              OpenSEO-Audit crawler
+            </a>
+            .
           </AlertDescription>
         </Alert>
       )}
@@ -139,20 +176,21 @@ export function ResultsView({
 
       <StatsStrip
         pagesCrawled={audit.pagesCrawled}
-        issues={issues}
+        issueCount={data.issueCount}
+        issueGroups={issueGroups}
         totalLighthouse={lighthouse.length}
-        averageResponseMs={stats.averageResponseMs}
-        lighthouseSummary={stats.lighthouseSummary}
-        checkedPages={stats.checkedPages}
-        eligiblePages={stats.eligiblePages}
+        averageResponseMs={data.averageResponseMs}
+        lighthouseSummary={lighthouseSummary}
       />
 
-      {activeTab === "issues" && <IssuesView issues={issues} tabs={tabs} />}
+      {activeTab === "issues" && (
+        <IssuesView auditRef={auditRef} issueGroups={issueGroups} tabs={tabs} />
+      )}
       {activeTab === "pages" && (
         <PagesTable
-          pages={pages}
-          startUrl={audit.startUrl}
-          issues={issues}
+          auditRef={auditRef}
+          canonicalHost={data.canonicalHost}
+          totalCount={data.pageCount}
           tabs={tabs}
         />
       )}
@@ -161,46 +199,27 @@ export function ResultsView({
           auditId={audit.id}
           projectId={projectId}
           lighthouse={lighthouse}
-          pages={pages}
           tabs={tabs}
-          checkedPages={stats.checkedPages}
-          eligiblePages={stats.eligiblePages}
+          checkedPages={checkedPages}
+          eligiblePages={eligiblePages}
         />
       )}
     </>
   );
 }
 
-function useResultStats(
-  pages: AuditResultsData["pages"],
-  lighthouse: AuditResultsData["lighthouse"],
-) {
-  const averageResponseMs = useMemo(() => {
-    if (pages.length === 0) return 0;
-    const total = pages.reduce(
-      (sum: number, page: AuditResultsData["pages"][number]) =>
-        sum + (page.responseTimeMs ?? 0),
-      0,
-    );
-    return Math.round(total / pages.length);
-  }, [pages]);
-
-  const lighthouseSummary = useMemo(() => {
-    const failed = lighthouse.filter(
-      (row: AuditResultsData["lighthouse"][number]) => isLighthouseFailure(row),
-    ).length;
-    const successful = lighthouse.filter(
-      (row: AuditResultsData["lighthouse"][number]) =>
-        !isLighthouseFailure(row),
-    );
+function useLighthouseSummary(lighthouse: AuditLighthouseRow[]) {
+  return useMemo(() => {
+    const failed = lighthouse.filter((row) => isLighthouseFailure(row)).length;
+    const successful = lighthouse.filter((row) => !isLighthouseFailure(row));
     const averageScore = (
       key: "performanceScore" | "seoScore" | "accessibilityScore",
     ) => {
       const values = successful
-        .map((row: AuditResultsData["lighthouse"][number]) => row[key])
-        .filter((value: number | null): value is number => value != null);
+        .map((row) => row[key])
+        .filter((value): value is number => value != null);
       if (values.length === 0) return null;
-      const total = values.reduce((sum: number, value) => sum + value, 0);
+      const total = values.reduce((sum, value) => sum + value, 0);
       return Math.round(total / values.length);
     };
 
@@ -211,26 +230,6 @@ function useResultStats(
       avgAccessibility: averageScore("accessibilityScore"),
     };
   }, [lighthouse]);
-
-  // Mirrors the server's sample eligibility (2xx + ok) so the report can say
-  // what share of the crawl the performance checks covered.
-  const checkedPages = useMemo(
-    () => new Set(lighthouse.map((row) => row.pageId)).size,
-    [lighthouse],
-  );
-  const eligiblePages = useMemo(
-    () =>
-      pages.filter(
-        (page) =>
-          page.statusCode != null &&
-          page.statusCode >= 200 &&
-          page.statusCode < 300 &&
-          page.fetchClass === "ok",
-      ).length,
-    [pages],
-  );
-
-  return { averageResponseMs, lighthouseSummary, checkedPages, eligiblePages };
 }
 
 function ResultsHeader({
@@ -292,15 +291,15 @@ interface StatItem {
 
 function StatsStrip({
   pagesCrawled,
-  issues,
+  issueCount,
+  issueGroups,
   totalLighthouse,
   averageResponseMs,
   lighthouseSummary,
-  checkedPages,
-  eligiblePages,
 }: {
   pagesCrawled: number;
-  issues: AuditResultsData["issues"];
+  issueCount: number;
+  issueGroups: AuditResultsData["issueGroups"];
   totalLighthouse: number;
   averageResponseMs: number;
   lighthouseSummary: {
@@ -309,24 +308,22 @@ function StatsStrip({
     avgSeo: number | null;
     avgAccessibility: number | null;
   };
-  checkedPages: number;
-  eligiblePages: number;
 }) {
   const severityCounts = useMemo(() => {
     const counts = { critical: 0, warning: 0, info: 0 };
-    for (const issue of issues) {
-      counts[resolveIssueSeverity(issue)] += 1;
+    for (const group of issueGroups) {
+      counts[resolveIssueSeverity(group)] += group.count;
     }
     return counts;
-  }, [issues]);
+  }, [issueGroups]);
 
   const items: StatItem[] = [
     { label: "Pages crawled", value: String(pagesCrawled) },
     {
       label: "Issues found",
-      value: String(issues.length),
-      valueClass: issues.length === 0 ? "text-success" : "",
-      sub: issues.length > 0 && (
+      value: String(issueCount),
+      valueClass: issueCount === 0 ? "text-success" : "",
+      sub: issueCount > 0 && (
         <span className="flex flex-wrap items-center gap-1">
           {(["critical", "warning", "info"] as const).map((severity) =>
             severityCounts[severity] > 0 ? (
@@ -352,15 +349,7 @@ function StatsStrip({
 
   if (totalLighthouse > 0) {
     items.push(
-      {
-        label: "Lighthouse tests",
-        value: String(totalLighthouse),
-        sub: (
-          <span className="text-xs text-muted-foreground">
-            {checkedPages} of {eligiblePages} pages
-          </span>
-        ),
-      },
+      { label: "Lighthouse tests", value: String(totalLighthouse) },
       {
         label: "Lighthouse performance",
         value:

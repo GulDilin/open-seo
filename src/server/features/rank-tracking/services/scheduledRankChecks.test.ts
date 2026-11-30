@@ -13,7 +13,6 @@ type DueConfigRow = {
   serpDepth: number;
   scheduleInterval: "daily" | "weekly" | "monthly" | "manual";
   nextCheckAt: string | null;
-  autoKeywordImport: boolean;
   organizationId: string;
 };
 
@@ -36,6 +35,7 @@ const mocks = vi.hoisted(() => ({
     vi.fn<(nowIso: string) => Promise<DueConfigRow[]>>(),
   getKeywordCountsForConfigs:
     vi.fn<(configIds: string[]) => Promise<Map<string, number>>>(),
+  getTaskUnitsInFlight: vi.fn<(since: Date) => Promise<number>>(),
   claimDueConfig: vi.fn<(input: ClaimInput) => Promise<boolean>>(),
   beginRankCheckRun:
     vi.fn<
@@ -49,11 +49,11 @@ const mocks = vi.hoisted(() => ({
   isHostedServerAuthMode: vi.fn<() => Promise<boolean>>(),
   syncAutoImportedKeywords:
     vi.fn<(configs: DueConfigRow[], maxKeys?: number) => Promise<number>>(),
+  getFlag: vi.fn<(flag: string) => Promise<boolean>>(),
 }));
 
-vi.mock("cloudflare:workers", () => ({ env: {} }));
-vi.mock("./autoKeywordImport", () => ({
-  syncAutoImportedKeywords: mocks.syncAutoImportedKeywords,
+vi.mock("cloudflare:workers", () => ({
+  env: { FLAGS: { getBooleanValue: mocks.getFlag } },
 }));
 vi.mock(
   "@/server/features/rank-tracking/repositories/RankTrackingRepository",
@@ -61,6 +61,7 @@ vi.mock(
     RankTrackingRepository: {
       getDueConfigsWithOrganization: mocks.getDueConfigsWithOrganization,
       getKeywordCountsForConfigs: mocks.getKeywordCountsForConfigs,
+      getTaskUnitsInFlight: mocks.getTaskUnitsInFlight,
       claimDueConfig: mocks.claimDueConfig,
     },
   }),
@@ -73,6 +74,9 @@ vi.mock("@/server/billing/subscription", () => ({
 }));
 vi.mock("@/server/lib/runtime-env", () => ({
   isHostedServerAuthMode: mocks.isHostedServerAuthMode,
+}));
+vi.mock("./autoKeywordImport", () => ({
+  syncAutoImportedKeywords: mocks.syncAutoImportedKeywords,
 }));
 
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- test double for the workflow binding
@@ -90,7 +94,6 @@ function dueConfig(overrides: Partial<DueConfigRow> = {}): DueConfigRow {
     serpDepth: 20,
     scheduleInterval: "daily" as const,
     nextCheckAt: "2026-01-01T00:00:00.000Z",
-    autoKeywordImport: false,
     organizationId: "org_1",
     ...overrides,
   };
@@ -99,14 +102,26 @@ function dueConfig(overrides: Partial<DueConfigRow> = {}): DueConfigRow {
 describe("runScheduledRankChecks", () => {
   beforeEach(() => {
     mocks.isHostedServerAuthMode.mockResolvedValue(true);
+    mocks.getFlag.mockResolvedValue(false);
     mocks.customerHasPaidPlan.mockResolvedValue(true);
+    mocks.syncAutoImportedKeywords.mockResolvedValue(0);
     mocks.claimDueConfig.mockResolvedValue(true);
     mocks.beginRankCheckRun.mockResolvedValue({ ok: true, runId: "run_1" });
     mocks.getKeywordCountsForConfigs.mockResolvedValue(
       new Map([["config_1", 5]]),
     );
     mocks.getDueConfigsWithOrganization.mockResolvedValue([dueConfig()]);
-    mocks.syncAutoImportedKeywords.mockResolvedValue(0);
+    mocks.getTaskUnitsInFlight.mockResolvedValue(0);
+  });
+
+  it("starts and claims nothing while the pause flag is on, so configs stay due", async () => {
+    mocks.getFlag.mockResolvedValue(true);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await runScheduledRankChecks(testEnv);
+
+    expect(mocks.claimDueConfig).not.toHaveBeenCalled();
+    expect(mocks.beginRankCheckRun).not.toHaveBeenCalled();
   });
 
   it("advances a free config with plan_required instead of starting a workflow", async () => {
@@ -285,6 +300,35 @@ describe("runScheduledRankChecks", () => {
     );
   });
 
+  it("keeps a large tracker due while the checks in flight leave it no room, and starts the small one behind it", async () => {
+    mocks.getDueConfigsWithOrganization.mockResolvedValue([
+      dueConfig({ id: "config_big" }),
+      dueConfig({
+        id: "config_small",
+        nextCheckAt: "2026-01-02T00:00:00.000Z",
+      }),
+    ]);
+    mocks.getKeywordCountsForConfigs.mockResolvedValue(
+      new Map([
+        ["config_big", MAX_KEYWORDS_PER_CONFIG],
+        ["config_small", 5],
+      ]),
+    );
+    // Room for the small tracker only.
+    mocks.getTaskUnitsInFlight.mockResolvedValue(29_000);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await runScheduledRankChecks(testEnv);
+
+    expect(mocks.claimDueConfig).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ configId: "config_small" }),
+    );
+    expect(mocks.beginRankCheckRun).toHaveBeenCalledTimes(1);
+    expect(logSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ waitingForCapacity: 1, started: 1 }),
+    );
+  });
+
   it("stops the tick at the wall-clock deadline instead of running long", async () => {
     mocks.getDueConfigsWithOrganization.mockResolvedValue([
       dueConfig({ id: "config_1" }),
@@ -379,38 +423,6 @@ describe("runScheduledRankChecks", () => {
     expect(mocks.customerHasPaidPlan).not.toHaveBeenCalled();
     expect(mocks.beginRankCheckRun).toHaveBeenCalledTimes(1);
   });
-
-  it("syncs panel keywords before counting so new keywords join this tick's budget", async () => {
-    mocks.getDueConfigsWithOrganization.mockResolvedValue([
-      dueConfig({ autoKeywordImport: true }),
-      dueConfig({ id: "config_plain" }),
-    ]);
-
-    await runScheduledRankChecks(testEnv);
-
-    // Only opted-in configs, capped at the tick's key budget.
-    expect(mocks.syncAutoImportedKeywords).toHaveBeenCalledWith(
-      [expect.objectContaining({ id: "config_1", autoKeywordImport: true })],
-      25,
-    );
-    const syncOrder =
-      mocks.syncAutoImportedKeywords.mock.invocationCallOrder[0];
-    const countOrder =
-      mocks.getKeywordCountsForConfigs.mock.invocationCallOrder[0];
-    expect(syncOrder).toBeLessThan(countOrder);
-  });
-
-  it("survives a sync failure and still starts the run", async () => {
-    mocks.getDueConfigsWithOrganization.mockResolvedValue([
-      dueConfig({ autoKeywordImport: true }),
-    ]);
-    mocks.syncAutoImportedKeywords.mockRejectedValue(new Error("panel down"));
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-
-    await runScheduledRankChecks(testEnv);
-
-    // The tick proceeds: the run starts on the existing keywords.
-    expect(mocks.beginRankCheckRun).toHaveBeenCalledTimes(1);
-    errorSpy.mockRestore();
-  });
 });
+
+

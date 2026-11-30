@@ -22,7 +22,7 @@ import {
   percentDelta,
   positionDelta,
   TotalsTable,
-} from "@/client/features/search-performance/SearchPerformanceParts";
+} from "@/client/features/search-performance/WebmasterTotalsTables";
 import { getYandexSearchPerformance } from "@/serverFunctions/yandexWebmaster";
 import {
   YANDEX_DATE_RANGES,

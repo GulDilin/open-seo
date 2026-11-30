@@ -1,4 +1,6 @@
 {
+  "id": "00000000-0000-0000-0000-000000000000",
+  "prevId": "",
   "version": "7",
   "dialect": "postgresql",
   "entries": [
@@ -271,58 +273,147 @@
     {
       "idx": 38,
       "version": "7",
-      "when": 1792591360003,
-      "tag": "0038_sour_stepford_cuckoos",
+      "when": 1792516807668,
+      "tag": "0038_keen_bug",
       "breakpoints": true
     },
     {
       "idx": 39,
       "version": "7",
-      "when": 1793005414345,
-      "tag": "0039_melodic_captain_flint",
+      "when": 1792647301349,
+      "tag": "0039_silly_jocasta",
       "breakpoints": true
     },
     {
       "idx": 40,
       "version": "7",
-      "when": 1793006403774,
-      "tag": "0040_odd_katie_power",
+      "when": 1792713961615,
+      "tag": "0040_bind_api_keys_to_organization",
       "breakpoints": true
     },
     {
       "idx": 41,
       "version": "7",
-      "when": 1793007069634,
-      "tag": "0041_ambitious_king_cobra",
+      "when": 1793683955459,
+      "tag": "0041_account_deletion_requests",
       "breakpoints": true
     },
     {
       "idx": 42,
       "version": "7",
-      "when": 1794837695483,
-      "tag": "0042_large_marvex",
+      "when": 1793817733136,
+      "tag": "0042_hard_ultimates",
       "breakpoints": true
     },
     {
       "idx": 43,
       "version": "7",
-      "when": 1795110830302,
-      "tag": "0043_classy_shockwave",
+      "when": 1793842519859,
+      "tag": "0043_guest_accounts",
       "breakpoints": true
     },
     {
       "idx": 44,
       "version": "7",
-      "when": 1795112962615,
-      "tag": "0044_motionless_absorbing_man",
+      "when": 1793943059414,
+      "tag": "0044_guest_account_slots",
       "breakpoints": true
     },
     {
       "idx": 45,
       "version": "7",
-      "when": 1795620475117,
-      "tag": "0045_fast_surge",
+      "when": 1793947511819,
+      "tag": "0045_signup_sources",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1793950089330,
+      "tag": "0046_guest_claimed_by",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1794425608859,
+      "tag": "0047_ai_mode_engine",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1794438904256,
+      "tag": "0048_trustpilot_invited_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1794544102556,
+      "tag": "0049_stripe_projects_provider",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1795027971256,
+      "tag": "0050_project_embeds",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1795118530276,
+      "tag": "0051_every_app_transfers",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1795459053945,
+      "tag": "0052_user_distance_unit",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "when": 1792591360003,
+      "tag": "0053_sour_stepford_cuckoos"
+    },
+    {
+      "idx": 54,
+      "when": 1793005414345,
+      "tag": "0054_melodic_captain_flint"
+    },
+    {
+      "idx": 55,
+      "when": 1793006403774,
+      "tag": "0055_odd_katie_power"
+    },
+    {
+      "idx": 56,
+      "when": 1793007069634,
+      "tag": "0056_ambitious_king_cobra"
+    },
+    {
+      "idx": 57,
+      "when": 1794837695483,
+      "tag": "0057_large_marvex"
+    },
+    {
+      "idx": 58,
+      "when": 1795110830302,
+      "tag": "0058_classy_shockwave"
+    },
+    {
+      "idx": 59,
+      "when": 1795112962615,
+      "tag": "0059_motionless_absorbing_man"
+    },
+    {
+      "idx": 60,
+      "when": 1795620475117,
+      "tag": "0060_fast_surge"
     }
   ]
 }

@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
-import { getAuthMode, isSessionAuthMode } from "@/lib/auth-mode";
+import { getAuthMode, usesBetterAuth } from "@/lib/auth-mode";
 import { resolveCloudflareAccessContext } from "./cloudflareAccess";
 import { resolveLocalNoAuthContext } from "./delegated";
+import { resolveEveryAppContext } from "./everyApp";
 import { resolveHostedContext } from "./hosted";
 import type { EnsuredUserContext } from "./types";
 
@@ -15,9 +16,11 @@ export async function resolveUserContextFromHeaders(
   if (authMode === "local_noauth") {
     return resolveLocalNoAuthContext();
   }
-  // hosted and oauth both authenticate through Better Auth sessions.
-  if (isSessionAuthMode(authMode)) {
+  if (usesBetterAuth(authMode)) {
     return resolveHostedContext(headers);
+  }
+  if (authMode === "everyapp") {
+    return resolveEveryAppContext(headers);
   }
   return resolveCloudflareAccessContext(headers);
 }

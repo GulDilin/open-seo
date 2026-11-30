@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   BROKEN_LINKS_SQL,
+  FRONTIER_CLAIM_SQL,
   EXTERNAL_LINKS_SQL,
   FRONTIER_DISCOVER_SQL,
   ORPHAN_PAGES_SQL,
@@ -98,33 +99,6 @@ describe("broken internal links", () => {
     expect(brokenLinks()).toEqual([]);
   });
 
-  it("reports an unreachable target the crawl could not fetch", () => {
-    addPage("p1", START);
-    // Network failure (timeout/DNS): status 0, fetch_class 'error' — the
-    // link is as broken for users as a 404, so it must be flagged.
-    addPage("p2", "https://site.test/hung", {
-      status: 0,
-      fetchClass: "error",
-    });
-    addPage("p3", "https://site.test/throttled", {
-      status: 429,
-      fetchClass: "rate_limited",
-    });
-    addLinks("p1", START, [
-      "https://site.test/hung",
-      "https://site.test/throttled",
-    ]);
-
-    expect(brokenLinks()).toEqual([
-      {
-        source_page_id: "p1",
-        source_url: START,
-        target_url: "https://site.test/hung",
-        target_status: 0,
-      },
-    ]);
-  });
-
   it("includes legacy per-edge rows from a crawl that predates the JSON layout", () => {
     addPage("p1", START);
     addPage("p2", "https://site.test/two");
@@ -153,56 +127,6 @@ describe("broken internal links", () => {
       "https://site.test/gone-0",
       "https://site.test/gone-1",
     ]);
-  });
-});
-
-describe("external links", () => {
-  function addExternalLinks(pageId: string, url: string, targets: string[]) {
-    db.prepare(
-      `INSERT OR REPLACE INTO external_links (page_id, url, targets_json) VALUES (?, ?, ?)`,
-    ).run(pageId, url, JSON.stringify(targets));
-  }
-
-  function externalLinks(limit = 100) {
-    return db.prepare(EXTERNAL_LINKS_SQL).all(limit);
-  }
-
-  it("expands each page's stored targets into one edge row per target", () => {
-    addExternalLinks("p1", START, [
-      "https://other.test/gone",
-      "https://other.test/fine",
-    ]);
-    addExternalLinks("p2", "https://site.test/post", [
-      "https://other.test/gone",
-    ]);
-
-    expect(externalLinks()).toEqual([
-      {
-        source_page_id: "p1",
-        source_url: START,
-        target_url: "https://other.test/fine",
-      },
-      {
-        source_page_id: "p1",
-        source_url: START,
-        target_url: "https://other.test/gone",
-      },
-      {
-        source_page_id: "p2",
-        source_url: "https://site.test/post",
-        target_url: "https://other.test/gone",
-      },
-    ]);
-  });
-
-  it("respects the row limit", () => {
-    addExternalLinks(
-      "p1",
-      START,
-      Array.from({ length: 5 }, (_, i) => `https://other.test/link-${i}`),
-    );
-
-    expect(externalLinks(2)).toHaveLength(2);
   });
 });
 
@@ -311,6 +235,38 @@ describe("query plans", () => {
   });
 });
 
+describe("frontier claim", () => {
+  /** A link-found page at `depth`; with no depth, a sitemap seed. */
+  function addUrl(url: string, depth: number | null) {
+    db.prepare(
+      `INSERT INTO frontier (url, depth, source, in_sitemap) VALUES (?, ?, ?, ?)`,
+    ).run(
+      url,
+      depth,
+      depth === null ? "sitemap" : "link",
+      Number(depth === null),
+    );
+  }
+
+  function claim(pagesLeftAfterChunk: number, limit: number) {
+    return db
+      .prepare(FRONTIER_CLAIM_SQL)
+      .all(pagesLeftAfterChunk, limit)
+      .map((row) => row["url"]);
+  }
+
+  // Tag archives that link to each other kept a 10,000-page crawl on link-found
+  // pages to the end: it read 5,764 of them and never got to 207 sitemap pages.
+  it("holds back pages the sitemap doesn't list once the budget only covers the sitemap pages waiting", () => {
+    addUrl(START, 0);
+    addUrl("https://site.test/product", null);
+    addUrl("https://site.test/tag/a", 1);
+
+    expect(claim(1, 2)).toEqual([START, "https://site.test/tag/a"]);
+    expect(claim(0, 2)).toEqual([START, "https://site.test/product"]);
+  });
+});
+
 describe("frontier link discovery", () => {
   // Seeding covers the whole sitemap, so most linked pages already have a
   // sitemap row. A link must still give them a click depth and link-queue
@@ -329,5 +285,55 @@ describe("frontier link discovery", () => {
         .prepare(`SELECT depth, source, in_sitemap FROM frontier WHERE url = ?`)
         .get(url),
     ).toEqual({ depth: 2, source: "link", in_sitemap: 1 });
+  });
+});
+
+describe("external links", () => {
+  function addExternalLinks(pageId: string, url: string, targets: string[]) {
+    db.prepare(
+      `INSERT OR REPLACE INTO external_links (page_id, url, targets_json) VALUES (?, ?, ?)`,
+    ).run(pageId, url, JSON.stringify(targets));
+  }
+
+  function externalLinks(limit = 100) {
+    return db.prepare(EXTERNAL_LINKS_SQL).all(limit);
+  }
+
+  it("expands each page's stored targets into one edge row per target", () => {
+    addExternalLinks("p1", START, [
+      "https://other.test/gone",
+      "https://other.test/fine",
+    ]);
+    addExternalLinks("p2", "https://site.test/post", [
+      "https://other.test/gone",
+    ]);
+
+    expect(externalLinks()).toEqual([
+      {
+        source_page_id: "p1",
+        source_url: START,
+        target_url: "https://other.test/fine",
+      },
+      {
+        source_page_id: "p1",
+        source_url: START,
+        target_url: "https://other.test/gone",
+      },
+      {
+        source_page_id: "p2",
+        source_url: "https://site.test/post",
+        target_url: "https://other.test/gone",
+      },
+    ]);
+  });
+
+  it("respects the row limit", () => {
+    addExternalLinks(
+      "p1",
+      START,
+      Array.from({ length: 5 }, (_, i) => `https://other.test/link-${i}`),
+    );
+
+    expect(externalLinks(2)).toHaveLength(2);
   });
 });

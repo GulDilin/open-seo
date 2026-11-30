@@ -28,7 +28,7 @@ const SOURCE_ENGINES: Record<
 type AutoImportConfig = Pick<
   RankTrackingConfig,
   "id" | "projectId" | "domain" | "searchEngine"
->;
+> & { organizationId: string };
 
 function autoImportKey(config: AutoImportConfig) {
   return `${config.projectId} ${config.domain}`;
@@ -78,14 +78,16 @@ async function syncKey(configs: AutoImportConfig[]): Promise<number> {
         .slice(0, AUTO_IMPORT_KEYWORDS_PER_CONFIG);
       if (queries.length === 0) return 0;
       const result = await RankTrackingKeywordService.addKeywords(
-        config.id,
-        config.projectId,
+        {
+          configId: config.id,
+          projectId: config.projectId,
+          organizationId: config.organizationId,
+        },
         queries,
         // The user opted in when enabling the toggle; the 300-keyword cap is
         // the growth bound. (The credit_ceiling approval mode exists for
         // one-shot API consumers that must pre-approve an amount.)
         { kind: "direct_user_action" },
-        false,
       );
       return result.added;
     }),

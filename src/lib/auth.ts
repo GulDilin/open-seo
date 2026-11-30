@@ -1,10 +1,15 @@
-import { env } from "cloudflare:workers";
+/* eslint-disable max-lines -- the one Better Auth configuration: every hook and plugin lives here */
+import { env, waitUntil } from "cloudflare:workers";
 import { betterAuth } from "better-auth";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import {
+  APIError,
+  createAuthMiddleware,
+  getSessionFromCtx,
+} from "better-auth/api";
 import { captcha, genericOAuth } from "better-auth/plugins";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
-import { isDisposableEmailDomain } from "@/server/auth/disposable-email";
+import { assertSignUpEmailAccepted } from "@/server/auth/disposable-email";
 import { createSsoSignInProviderConfig } from "@/server/lib/ssoSignIn";
 import * as d1Schema from "@/db/d1/schema";
 import { d1Db } from "@/db/d1/client";
@@ -13,13 +18,9 @@ import * as pgSchema from "@/db/pg/schema";
 import { getDatabaseProvider } from "@/db/provider";
 import { z } from "zod";
 import { CURRENT_TERMS_VERSION } from "@/shared/terms";
-import { isHttpsOrLocalhostUrl } from "@/shared/selfhost-checks";
-import {
-  getAuthMode,
-  isHostedAuthMode,
-  isSessionAuthMode,
-} from "@/lib/auth-mode";
+import { getAuthMode, isHostedAuthMode, usesBetterAuth } from "@/lib/auth-mode";
 import { createApiKeyPlugin } from "@/lib/auth-api-key";
+import { getActiveOrganizationId } from "@/lib/auth-session";
 import { createBaseAuthConfig } from "@/lib/auth-config";
 import {
   getHostedTurnstileSecretKey,
@@ -28,14 +29,34 @@ import {
 import { resolveSignInHostedOrganization } from "@/server/auth/default-hosted-organization";
 import { onInvitationAccepted } from "@/server/auth/invited-member";
 import { AuthRepository } from "@/server/auth/repositories/AuthRepository";
+import { GoogleAccountService } from "@/server/features/google/GoogleAccountService";
+import { assertStandaloneSignUpOpen } from "@/server/standalone/sign-up";
+import {
+  assertChatGptSignInOffered,
+  assertChatGptSignUpEmailVerified,
+  chatGptSignInPlugins,
+} from "@/server/auth/chatgpt-sign-in";
+import { stripeProjectsLoginPlugin } from "@/server/stripe-projects/login-plugin";
 import { captureDubReferralSignup } from "@/server/referrals/dub";
-import { captureMetaSignup } from "@/server/referrals/meta";
-import { captureSignUpCompleted } from "@/server/auth/sign-up-analytics";
+import {
+  captureMetaSetupStep,
+  captureMetaSignup,
+  MetaSetupEvent,
+} from "@/server/referrals/meta";
+import {
+  captureSignUpCompleted,
+  saveSignUpSource,
+} from "@/server/auth/sign-up-analytics";
 import {
   productUpdatesOnByDefault,
   requestPrivacyChoices,
 } from "@/shared/privacy-choices";
-import { markOnboardingMilestone } from "@/server/email/onboarding-drip";
+import { markMcpConnected } from "@/server/features/activation/mcpActivation";
+import { assertNotScheduledForDeletion } from "@/server/account-deletion/signInBlock";
+import { claimGuestFromCookie } from "@/server/auth/guest-accounts";
+import { RETURNING_BROWSER_COOKIE } from "@/server/auth/guest-cookies";
+import { isGuestEmail } from "@/shared/guest-account";
+import { runAfterResponse } from "@/server/lib/background";
 import {
   sendHostedPasswordResetEmail,
   sendHostedVerificationEmail,
@@ -45,22 +66,49 @@ import {
 const hostedBaseUrlSchema = z
   .string()
   .url()
-  .refine(isHttpsOrLocalhostUrl, "BETTER_AUTH_URL must use https or localhost");
+  .refine((value) => {
+    const url = new URL(value);
+    return (
+      url.protocol === "https:" ||
+      (url.protocol === "http:" &&
+        ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+    );
+  }, "BETTER_AUTH_URL must use https or a loopback host");
 
-const createdApiKeySchema = z.object({ referenceId: z.string() });
+const createdApiKeySchema = z.object({
+  referenceId: z.string(),
+  // Bound by the api-key/create before hook.
+  metadata: z.looseObject({ organizationId: z.string().min(1) }),
+});
+
+// The member row /organization/leave returns once it has been deleted.
+const leftMemberSchema = z.object({
+  userId: z.string().min(1),
+  organizationId: z.string().min(1),
+});
 
 function createAuth() {
-  // Hosted and oauth need the real configured URL (cookies, callbacks,
-  // /api/auth routes all use it). local_noauth / cloudflare_access only build
-  // this instance to mint/refresh Search Console tokens, which never read
-  // baseURL — so a placeholder is fine there.
-  const baseUrl = isSessionAuthMode(env.AUTH_MODE)
+  // Modes with their own accounts need the real configured URL (cookies,
+  // callbacks, /api/auth routes all use it). The other self-hosted modes only
+  // build this instance to mint/refresh Search Console tokens, which never
+  // read baseURL — so a placeholder is fine there.
+  const baseUrl = usesBetterAuth(env.AUTH_MODE)
     ? getHostedBaseUrl()
     : "http://localhost";
+  // Password mode (self-hosted accounts: the Docker standalone edition and the
+  // Cloudflare self-host) has no email transport: accounts come from the
+  // first visit, invitation links, or the operator's commands
+  // (src/server/standalone/admin.ts), so nothing is ever verified by email.
+  const standalone = getAuthMode(env.AUTH_MODE) === "password";
+  // OAuth-only mode (spec 016): sign-in happens through the operator's IdP via
+  // the genericOAuth plugin below; the password lane stays off.
   const isOAuthMode = getAuthMode(env.AUTH_MODE) === "oauth";
-  const bypassEmail = Reflect.get(env, "BYPASS_EMAIL_VERIFICATION") === "true";
+  const bypassEmail =
+    standalone ||
+    isOAuthMode ||
+    Reflect.get(env, "BYPASS_EMAIL_VERIFICATION") === "true";
   const baseAuthConfig = createBaseAuthConfig(
-    isHostedAuthMode(env.AUTH_MODE)
+    usesBetterAuth(env.AUTH_MODE)
       ? {
           organization: {
             // No sendInvitationEmail here on purpose: better-auth swallows a
@@ -114,6 +162,16 @@ function createAuth() {
                       "The owner role can't be granted from here. Use Transfer ownership in organization settings.",
                   });
                 }
+              },
+              // Before, not after: a failed disconnect then fails the removal,
+              // which the admin can retry, instead of leaving a removed
+              // member's Google grant serving the organization. Leaving on
+              // one's own skips these hooks; the after hook below covers it.
+              beforeRemoveMember: async ({ member: removedMember }) => {
+                await GoogleAccountService.disconnectMember(
+                  removedMember.userId,
+                  removedMember.organizationId,
+                );
               },
               afterAcceptInvitation: async ({ member: acceptedMember }) => {
                 await onInvitationAccepted({
@@ -174,42 +232,69 @@ function createAuth() {
       },
     },
     ...baseAuthConfig,
+    // Standalone reads every session from the database so an operator
+    // password reset revokes it at once; hosted keeps the signed-cookie cache
+    // (see auth-options.ts for the trade-off).
+    session: standalone
+      ? { ...baseAuthConfig.session, cookieCache: { enabled: false } }
+      : baseAuthConfig.session,
+    // Better Auth turns its rate limiter on only when NODE_ENV is
+    // "production", which the standalone runtime does not set, so password
+    // guessing against /sign-in/email was unlimited there. The memory store
+    // is enough: the runtime keeps the app alive between requests.
+    ...(standalone ? { rateLimit: { enabled: true } } : {}),
+    advanced: {
+      ...baseAuthConfig.advanced,
+      // Hosted only, where every Better Auth route runs in a Workers request:
+      // reset and verification emails send after the response instead of
+      // holding it. Better Auth logs and swallows a failed send either way.
+      // Waiting on the send also made /request-password-reset answer
+      // measurably slower for an existing account than for an unknown email.
+      ...(isHostedAuthMode(env.AUTH_MODE)
+        ? { backgroundTasks: { handler: waitUntil } }
+        : {}),
+    },
     emailAndPassword: isOAuthMode
       ? // OAuth-only mode (spec 016): the base default enables password
         // sign-in, but its reset/verification callbacks are Loops-hosted and
         // would fail at runtime on a self-host — disable the whole lane.
         { ...baseAuthConfig.emailAndPassword, enabled: false }
       : {
-          ...baseAuthConfig.emailAndPassword,
-          requireEmailVerification: !bypassEmail,
-          resetPasswordTokenExpiresIn: 60 * 60,
-          revokeSessionsOnPasswordReset: true,
-          sendResetPassword: async ({ user, url }) => {
-            await sendHostedPasswordResetEmail({
+      ...baseAuthConfig.emailAndPassword,
+      requireEmailVerification: !bypassEmail,
+      resetPasswordTokenExpiresIn: 60 * 60,
+      revokeSessionsOnPasswordReset: true,
+      // Standalone: the operator's create-user call must not mint a session
+      // for anyone, and there is no email to carry a reset link.
+      ...(standalone
+        ? { autoSignIn: false }
+        : {
+            sendResetPassword: async ({ user, url }) => {
+              await sendHostedPasswordResetEmail({
+                email: user.email,
+                resetUrl: url,
+              });
+            },
+          }),
+      },
+    emailVerification: bypassEmail
+      ? undefined
+      : {
+          sendOnSignUp: true,
+          autoSignInAfterVerification: true,
+          sendVerificationEmail: async ({ user, url }) => {
+            await sendHostedVerificationEmail({
               email: user.email,
-              resetUrl: url,
+              confirmationUrl: url,
             });
           },
         },
-    emailVerification:
-      bypassEmail || isOAuthMode
-        ? undefined
-        : {
-            sendOnSignUp: true,
-            autoSignInAfterVerification: true,
-            sendVerificationEmail: async ({ user, url }) => {
-              await sendHostedVerificationEmail({
-                email: user.email,
-                confirmationUrl: url,
-              });
-            },
-          },
     socialProviders: getSocialProviders(),
-    // Where Google sign-in failures land (canceled consent screen, replayed
-    // callback URLs). Without this the default /api/auth/error page 302s to
-    // `/?error=...` and the dashboard silently discards the code. Modes
-    // without social sign-in never route here, so the placeholder baseUrl
-    // there is harmless.
+    // Where Google and ChatGPT sign-in failures land (canceled consent screen,
+    // replayed callback URLs). Without this the default /api/auth/error page 302s to
+    // `/?error=...` and the dashboard silently discards the code. Self-hosted
+    // never serves social sign-in, so the placeholder baseUrl there is
+    // harmless.
     onAPIError: { errorURL: `${baseUrl}/auth-error` },
     trustedOrigins: getTrustedOrigins(baseUrl),
     database,
@@ -218,7 +303,9 @@ function createAuth() {
       ...(ssoSignInPlugin ? [ssoSignInPlugin] : []),
       // Both session modes serve MCP clients through API keys (hosted from
       // the settings UI, oauth the same — spec 016 D5).
-      ...(isSessionAuthMode(env.AUTH_MODE) ? [createApiKeyPlugin()] : []),
+      ...(usesBetterAuth(env.AUTH_MODE) ? [createApiKeyPlugin()] : []),
+      ...(isHostedAuthMode(env.AUTH_MODE) ? chatGptSignInPlugins(env) : []),
+      ...(isHostedAuthMode(env.AUTH_MODE) ? [stripeProjectsLoginPlugin()] : []),
       ...(turnstileSecretKey
         ? [
             captcha({
@@ -231,21 +318,95 @@ function createAuth() {
       tanstackStartCookies(),
     ],
     hooks: {
-      // Marked when the user creates an MCP API key, the API-key counterpart
-      // of OAuth's authorize step. Not on each /mcp request: isolates share no
-      // memory, so every one would re-send it and hit Loops' team-wide rate
-      // limit.
+      before: createAuthMiddleware(async (ctx) => {
+        // Standalone closes registration (src/server/standalone/sign-up.ts).
+        if (standalone && ctx.path === "/sign-up/email")
+          return assertStandaloneSignUpOpen(ctx.headers, ctx.body);
+
+        await assertChatGptSignInOffered(env, ctx);
+
+        // Binds a new MCP API key to the organization the session is working
+        // in, server-side: the /mcp handler reads metadata.organizationId and
+        // bills/authorizes that org for the key's lifetime. The session's
+        // active org is only a hint; the member row is the authorization fact.
+        // Throwing here means an unbound key can never be minted through the
+        // HTTP endpoint. Better Auth merges the returned body over the
+        // request's, so an organizationId the client sends loses to this one.
+        // The owner can still rewrite metadata through /api-key/update, which
+        // gains nothing: a key pointed at an org they are not in fails the
+        // membership check on its next /mcp call, and one pointed at an org
+        // they are in is no different from a key created there.
+        // Marked when the user creates an MCP API key, the API-key counterpart
+        // of OAuth's authorize step. Not on each /mcp request: isolates share
+        // no memory, so every one would re-send it and hit Loops' team-wide
+        // rate limit.
+        if (ctx.path !== "/api-key/create") return;
+        // A server-side auth.api.createApiKey call (no request, no headers) is
+        // trusted code that names the user and stamps metadata itself: the
+        // Stripe Projects provider (server/stripe-projects/service.ts). The
+        // plugin uses the same test to tell server calls apart, and refuses a
+        // client-supplied userId on any call that has a request.
+        if (!ctx.request && !ctx.headers) return;
+        // Minting a credential must see the stored session, not the cookie
+        // cache: a cookie from a session revoked minutes ago must not mint a
+        // key that outlives the revocation. The plugin reuses this lookup.
+        const session = await getSessionFromCtx(ctx, {
+          disableCookieCache: true,
+        });
+        if (!session) throw new APIError("UNAUTHORIZED");
+        const organizationId = getActiveOrganizationId(session);
+        const membership = organizationId
+          ? await AuthRepository.getMembership(session.user.id, organizationId)
+          : null;
+        if (!organizationId || !membership) {
+          throw new APIError("FORBIDDEN", {
+            message: "Select an organization before creating an API key.",
+          });
+        }
+        return { context: { body: { metadata: { organizationId } } } };
+      }),
       after: createAuthMiddleware(async (ctx) => {
+        // Remember that this browser has signed in to a real account, so a
+        // lapsed session later gets the sign-in page instead of a guest
+        // (checkGuestEligibility).
+        const newSession = ctx.context.newSession;
+        if (newSession && !isGuestEmail(newSession.user.email)) {
+          ctx.setCookie(RETURNING_BROWSER_COOKIE, "1", {
+            path: "/",
+            maxAge: 400 * 24 * 60 * 60,
+            httpOnly: true,
+            secure: true,
+            sameSite: "lax",
+          });
+        }
+        if (ctx.path === "/organization/leave") {
+          const left = leftMemberSchema.safeParse(ctx.context.returned);
+          if (left.success)
+            await GoogleAccountService.disconnectMember(
+              left.data.userId,
+              left.data.organizationId,
+            );
+          return;
+        }
+        // Marked when the user creates an MCP API key, the API-key counterpart
+        // of OAuth's authorize step. Not on each /mcp request: isolates share
+        // no memory, so every one would re-send it and hit Loops' team-wide
+        // rate limit.
         if (ctx.path !== "/api-key/create") return;
         const created = createdApiKeySchema.safeParse(ctx.context.returned);
         if (!created.success) return;
-        const user = await AuthRepository.getHostedUser(
-          created.data.referenceId,
-        );
+        const { referenceId, metadata } = created.data;
+        const user = await AuthRepository.getHostedUser(referenceId);
         if (!user) return;
-        await markOnboardingMilestone(
-          { userId: user.id, userEmail: user.email },
-          "mcpConnected",
+        await markMcpConnected({
+          userId: user.id,
+          userEmail: user.email,
+          organizationId: metadata.organizationId,
+        });
+        await captureMetaSetupStep(
+          MetaSetupEvent.AgentConnected,
+          metadata.organizationId,
+          ctx.request,
         );
       }),
     },
@@ -259,18 +420,16 @@ function createAuth() {
             if (!isHostedAuthMode(env.AUTH_MODE)) {
               return { data: user };
             }
-            if (isDisposableEmailDomain(user.email)) {
-              throw new APIError("BAD_REQUEST", {
-                message: "Please sign up with a non-disposable email address.",
-              });
-            }
+            await assertSignUpEmailAccepted(user.email, ctx?.path);
+            assertChatGptSignUpEmailVerified(user, ctx?.path);
             // Start new accounts with the analytics choice that applies to
             // this browser, so server-side analytics doesn't run for a
             // visitor who hasn't opted in where opt-in is required.
             const choices = requestPrivacyChoices(ctx?.request);
             const now = new Date();
-            // Every hosted signup path (email form, Google on the sign-up or
-            // sign-in page) shows the Terms clickwrap next to its button.
+            // Every hosted signup path (email form, Google or ChatGPT on the
+            // sign-up or sign-in page) shows the Terms clickwrap next to its
+            // button.
             return {
               data: {
                 ...user,
@@ -285,8 +444,9 @@ function createAuth() {
             };
           },
           after: async (user, ctx) => {
-            await syncHostedSignupContact(user);
             if (isHostedAuthMode(env.AUTH_MODE)) {
+              // Contact upserts can't race the onboarding drip's later ones.
+              await runAfterResponse(syncHostedSignupContact(user));
               // Partner attribution is a referral choice: an older dub_id
               // cookie must not credit a partner without it.
               if (requestPrivacyChoices(ctx?.request).referrals) {
@@ -294,6 +454,9 @@ function createAuth() {
               }
               // Sent only if the separate advertising (Meta) choice allows it.
               captureMetaSignup(ctx?.request);
+              await saveSignUpSource(user.id, ctx).catch((error) =>
+                console.error("sign-up source save failed", error),
+              );
               await captureSignUpCompleted(user, ctx).catch((error) =>
                 console.error("sign-up analytics failed", error),
               );
@@ -303,15 +466,21 @@ function createAuth() {
       },
       session: {
         create: {
-          before: async (session) => {
-            // Runs on every sign-in (each sign-in mints a session row).
-            // Resolution order: last-active org while still a member → most
-            // recently joined org → newly created default organization —
-            // except that a membership-less user with a pending invitation
-            // gets no organization minted (null active org) so accepting the invite
-            // leaves them in exactly the inviter's org. Inject Better Auth's
-            // createOrganization so the helper can stay reusable without
-            // importing auth.ts and creating a cycle.
+          before: async (session, ctx) => {
+            // Runs on every sign-in (each sign-in mints a session row). Refuses
+            // an account waiting to be deleted, claims the guest account an
+            // agent connected as in this browser (its org then counts as a
+            // membership below), then resolves the active org:
+            // last-active org while still a member → most recently joined → a
+            // new default one — except a membership-less user with a pending
+            // invitation gets none (null active org), so accepting leaves them
+            // in exactly the inviter's org. createOrganization is injected so
+            // the helper needn't import auth.ts and create a cycle.
+            await assertNotScheduledForDeletion(session.userId);
+            await claimGuestFromCookie(
+              ctx?.request?.headers ?? ctx?.headers,
+              session.userId,
+            );
             const resolved = await resolveSignInHostedOrganization(
               session.userId,
               (body) => auth.api.createOrganization({ body }),
@@ -375,7 +544,7 @@ export function getHostedBaseUrl() {
   const baseUrl = env.BETTER_AUTH_URL?.trim();
 
   if (!baseUrl) {
-    throw new Error("BETTER_AUTH_URL is required in hosted mode");
+    throw new Error("BETTER_AUTH_URL is required in hosted and password modes");
   }
 
   return hostedBaseUrlSchema.parse(baseUrl);
@@ -438,14 +607,14 @@ function getSocialProviders() {
   // for sessions and for the token-encryption secret that Search Console /
   // Analytics grants use (googleOAuth.ts) — so it must NOT require the
   // social-login config here, otherwise getAuth() construction would be coupled
-  // to Google creds rather than just BETTER_AUTH_SECRET. In oauth mode the
-  // OIDC sign-in provider registers itself through the genericOAuth plugin
-  // (getSsoSignInPlugin), not through socialProviders.
-  if (isHostedAuthMode(env.AUTH_MODE)) {
-    return { google: getGoogleSocialProviderConfig() };
+  // to Google creds rather than just BETTER_AUTH_SECRET.
+  if (!isHostedAuthMode(env.AUTH_MODE)) {
+    return {};
   }
 
-  return {};
+  return {
+    google: getGoogleSocialProviderConfig(),
+  };
 }
 
 function getGoogleSocialProviderConfig() {
@@ -482,10 +651,16 @@ function hasHostedAuthEmailConfig() {
   });
 }
 
-function hasHostedAuthConfig() {
+// Whether this deployment can serve its own accounts. Standalone needs only
+// the URL and the secret; hosted also needs Google sign-in, Turnstile, and
+// (unless bypassed) the transactional email templates.
+export function hasBetterAuthConfig() {
   try {
     getHostedBaseUrl();
     getHostedSecret();
+    const mode = getAuthMode(env.AUTH_MODE);
+    if (mode === "password") return true;
+    if (mode === "oauth") return getOauthSignInCredentials() !== null;
     getGoogleSocialProviderConfig();
     return (
       hasHostedTurnstileConfig(env) &&
@@ -495,30 +670,6 @@ function hasHostedAuthConfig() {
   } catch {
     return false;
   }
-}
-
-/** oauth mode needs the real base URL (cookies, OAuth callbacks), the secret,
- *  and the operator's OIDC provider triple — checked here too (not only by
- *  the Docker preflight) because that preflight does not run on every deploy
- *  path, and a half-configured instance must fail closed, not serve a dead
- *  sign-in button. */
-function hasOAuthAuthConfig() {
-  try {
-    getHostedBaseUrl();
-    getHostedSecret();
-    return getOauthSignInCredentials() !== null;
-  } catch {
-    return false;
-  }
-}
-
-/** Session-auth modes (hosted, oauth) resolve users through Better Auth
- *  sessions; each mode's config is checked before a session lookup so a
- *  misconfigured deployment fails with a named mode, not a confusing
- *  construction error. */
-export function hasSessionAuthConfig() {
-  if (isHostedAuthMode(env.AUTH_MODE)) return hasHostedAuthConfig();
-  return getAuthMode(env.AUTH_MODE) === "oauth" && hasOAuthAuthConfig();
 }
 
 export function getAuth() {

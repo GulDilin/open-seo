@@ -13,14 +13,14 @@ import {
   SelectValue,
 } from "@/client/components/ui/select";
 
-const RANGE_LABELS: Record<SearchPerformanceDateRange, string> = {
+export const DATE_RANGE_LABELS: Record<SearchPerformanceDateRange, string> = {
   last_7_days: "Last 7 days",
   last_28_days: "Last 28 days",
   last_3_months: "Last 3 months",
 };
 const RANGE_OPTIONS = SEARCH_PERFORMANCE_RANGES.map((value) => ({
   value,
-  label: RANGE_LABELS[value],
+  label: DATE_RANGE_LABELS[value],
 }));
 
 const DEVICE_LABELS: Record<SearchPerformanceDevice, string> = {
@@ -138,5 +138,40 @@ export function SearchPerformanceSelects({
         </SelectContent>
       </Select>
     </div>
+  );
+}
+
+export function DateRangeSelect({
+  value,
+  onChange,
+  triggerClassName,
+}: {
+  value: SearchPerformanceDateRange;
+  onChange: (value: SearchPerformanceDateRange) => void;
+  triggerClassName?: string;
+}) {
+  return (
+    <Select
+      items={RANGE_OPTIONS}
+      value={value}
+      onValueChange={(next) => {
+        if (next != null && isDateRange(next)) onChange(next);
+      }}
+    >
+      <SelectTrigger
+        size="sm"
+        className={triggerClassName}
+        aria-label="Date range"
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {RANGE_OPTIONS.map((option) => (
+          <SelectItem key={option.value} value={option.value}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }

@@ -4,7 +4,7 @@ import { useSession } from "@/lib/auth-client";
 import {
   isEmailVerificationBypassed,
   isHostedClientAuthMode,
-  isSessionClientAuthMode,
+  usesBetterAuthClient,
 } from "@/lib/auth-mode";
 import {
   getCurrentAuthRedirectFromHref,
@@ -15,16 +15,16 @@ import {
 export function useHostedAuthRouteGuard() {
   const navigate = useNavigate();
   const { data: session, isPending } = useSession();
-  // isHostedMode keeps marking vendor-SaaS chrome (billing banners, hosted
-  // org pages); the sign-in gate itself applies to every session-auth mode
-  // (hosted + self-hosted oauth, spec 016).
+  // The session guard runs wherever Better Auth accounts exist (hosted and the
+  // standalone Docker edition); isHostedMode is kept for callers that gate
+  // hosted-only surfaces such as billing.
   const isHostedMode = isHostedClientAuthMode();
-  const needsSignInGate = isSessionClientAuthMode();
+  const hasAccounts = usesBetterAuthClient();
   const emailVerified =
     session?.user?.emailVerified === true || isEmailVerificationBypassed();
 
   useEffect(() => {
-    if (isPending || !needsSignInGate) {
+    if (isPending || !hasAccounts) {
       return;
     }
 
@@ -48,7 +48,7 @@ export function useHostedAuthRouteGuard() {
     }
   }, [
     isPending,
-    needsSignInGate,
+    hasAccounts,
     emailVerified,
     session?.user?.email,
     session?.user?.id,
@@ -60,6 +60,6 @@ export function useHostedAuthRouteGuard() {
 
   return {
     isHostedMode,
-    canRenderAuthenticatedContent: !needsSignInGate || hasVerifiedSession,
+    canRenderAuthenticatedContent: !hasAccounts || hasVerifiedSession,
   };
 }

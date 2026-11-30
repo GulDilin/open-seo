@@ -1,8 +1,6 @@
 import { waitUntil } from "cloudflare:workers";
-import {
-  SERP_ANALYSIS_DEPTH,
-  type SerpLiveItem,
-} from "@/server/lib/dataforseo";
+import { SERP_ANALYSIS_DEPTH } from "@/server/lib/dataforseo";
+import { AppError } from "@/server/lib/errors";
 import { resolveSerpProvider } from "@/server/lib/seo-providers/routing";
 import { serperSnapshotItems } from "@/server/lib/seo-providers/serper/adapter";
 import { getIsoCountryCode } from "@/shared/keyword-locations";
@@ -10,9 +8,9 @@ import { buildCacheKey, getCached, setCached } from "@/server/lib/r2-cache";
 import type { SerpResultItem } from "@/types/keywords";
 import { z } from "zod";
 import type { BillingCustomerContext } from "@/server/billing/subscription";
-import { createDataforseoClient } from "@/server/lib/dataforseo";
 import { normalizeKeyword } from "./helpers";
 import { assertLocalResearchLocation } from "./local-volume";
+import { readMergedSerps, type MergedSerpItem } from "./serpReads";
 
 const SERP_CACHE_TTL_SECONDS = 12 * 60 * 60;
 
@@ -45,16 +43,17 @@ const serpCacheSchema = z.object({
   items: z.array(serpResultItemSchema),
   // Entries written before depth was tracked don't say how deep they went, so
   // they're treated as the shallow floor: worst case a user re-buys a deeper
-  // crawl once, rather than being shown 20 results as if they were 100.
+  // crawl once, rather than being shown a shallow list as if it went to 100.
   depth: z.number().int().default(SERP_ANALYSIS_DEPTH),
   reason: z.enum(["no_organic_results"]).optional(),
 });
 
-function mapOrganicSerpItems(items: SerpLiveItem[]): SerpResultItem[] {
+function mapOrganicSerpItems(items: MergedSerpItem[]): SerpResultItem[] {
   return items
     .filter((item) => item.type === "organic")
-    .map((item) => ({
-      rank: item.rank_group ?? item.rank_absolute ?? 0,
+    .map((item, index) => ({
+      // The merged order: the panel doesn't surface the separate reads.
+      rank: index + 1,
       title: item.title ?? "",
       url: item.url ?? "",
       domain: item.domain ?? "",
@@ -96,7 +95,7 @@ async function getSerpLiveAnalysis(
 
   // Depth lives in the cached value, not the key: DataForSEO has no offset, so
   // a deeper crawl re-fetches the head too. A depth-100 snapshot therefore also
-  // answers depth-20 requests, and a deeper request replaces the entry rather
+  // answers shallower requests, and a deeper request replaces the entry rather
   // than appending to it.
   const cachedRaw = await getCached(cacheKey);
   const cached = serpCacheSchema.safeParse(cachedRaw);
@@ -138,14 +137,35 @@ async function getSerpLiveAnalysis(
       rankChange: null,
     }));
   } else {
-    const liveItems = await createDataforseoClient(billingCustomer).serp.live({
-      keyword,
-      locationCode: input.locationCode,
-      languageCode: input.languageCode,
-      locationName: input.locationName,
-      depth,
-    });
-    items = mapOrganicSerpItems(liveItems);
+    const [outcome] = await readMergedSerps(billingCustomer, [
+      {
+        query: {
+          keyword,
+          locationCode: input.locationCode,
+          languageCode: input.languageCode,
+          locationName: input.locationName,
+          depth,
+        },
+        receiptKey: await buildCacheKey("serp:analysis-reads", {
+          organizationId: billingCustomer.organizationId,
+          projectId: input.projectId,
+          keyword,
+          locationCode: input.locationCode,
+          languageCode: input.languageCode,
+          locationName: input.locationName,
+          depth,
+        }),
+      },
+    ]);
+    if (outcome.status === "failed") throw outcome.error;
+    if (outcome.status === "processing") {
+      // Retrying collects the same reads at no charge.
+      throw new AppError(
+        "UPSTREAM_UNAVAILABLE",
+        "These search results are taking longer than usual.",
+      );
+    }
+    items = mapOrganicSerpItems(outcome.items);
   }
   const result: SerpAnalysisResult = {
     requestedKeyword: keyword,

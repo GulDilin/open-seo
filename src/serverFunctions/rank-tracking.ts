@@ -7,10 +7,14 @@ import { RankTrackingKeywordService } from "@/server/features/rank-tracking/serv
 import { PanelKeywordSuggestions } from "@/server/features/rank-tracking/services/panelKeywordSuggestions";
 import { getLatestResults } from "@/server/features/rank-tracking/services/rankTrackingResults";
 import { AppError, asAppError } from "@/server/lib/errors";
+import { FeatureFlag, isFeatureFlagOn } from "@/server/lib/featureFlags";
 import { captureServerEvent } from "@/server/lib/posthog";
 import { syncAutoImportedKeywords } from "@/server/features/rank-tracking/services/autoKeywordImport";
 import { markOnboardingMilestone } from "@/server/email/onboarding-drip";
-import { requireProjectContext } from "@/serverFunctions/middleware";
+import {
+  requireAuthenticatedContext,
+  requireProjectContext,
+} from "@/serverFunctions/middleware";
 import {
   getConfigsSchema,
   getPanelKeywordSuggestionsSchema,
@@ -58,6 +62,8 @@ export interface RankPositionMatrixCell {
   checkedAt: string;
   trackingKeywordId: string;
   position: number | null;
+  /** False when the keyword was tracked but this run got no result for it. */
+  checked: boolean;
 }
 
 async function requireConfig(configId: string, projectId: string) {
@@ -99,6 +105,10 @@ export const getRankTrackingConfigSummaries = createServerFn({ method: "POST" })
     return RankTrackingRepository.getConfigSummaries(context.projectId);
   });
 
+export const getScheduledRankChecksPaused = createServerFn({ method: "POST" })
+  .middleware(requireAuthenticatedContext)
+  .handler(() => isFeatureFlagOn(FeatureFlag.PauseScheduledRankChecks));
+
 export const createRankTrackingConfig = createServerFn({ method: "POST" })
   .middleware(requireProjectContext)
   .validator(createConfigSchema)
@@ -122,7 +132,9 @@ export const createRankTrackingConfig = createServerFn({ method: "POST" })
     // away, so the auto-check below already covers real keywords.
     if (data.autoKeywordImport) {
       try {
-        await syncAutoImportedKeywords([result]);
+        await syncAutoImportedKeywords([
+          { ...result, organizationId: context.organizationId },
+        ]);
       } catch (err) {
         logAutoActionFailure("auto-import", err);
       }
@@ -223,7 +235,11 @@ export const estimateRankCheckCost = createServerFn({ method: "POST" })
   .middleware(requireProjectContext)
   .validator(estimateCostSchema)
   .handler(async ({ data, context }) => {
-    return RankTrackingService.estimateCost(data.configId, context.projectId);
+    return RankTrackingService.estimateCost(
+      data.configId,
+      context.projectId,
+      context.organizationId,
+    );
   });
 
 function logAutoActionFailure(action: string, err: unknown) {
@@ -257,8 +273,11 @@ export const addTrackingKeywords = createServerFn({ method: "POST" })
   .validator(addKeywordsSchema)
   .handler(async ({ data, context }) => {
     const result = await RankTrackingService.addKeywords(
-      data.configId,
-      context.projectId,
+      {
+        configId: data.configId,
+        projectId: context.projectId,
+        organizationId: context.organizationId,
+      },
       data.keywords,
       { kind: "direct_user_action" },
       data.matchCase,

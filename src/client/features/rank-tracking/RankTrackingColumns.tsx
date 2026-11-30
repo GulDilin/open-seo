@@ -7,11 +7,11 @@ import { Badge } from "@/client/components/ui/badge";
 import { Button } from "@/client/components/ui/button";
 import { SortableHeader } from "@/client/components/table/SortableHeader";
 import type {
-  RankTrackingConfig,
   RankTrackingRow,
+  RankTrackingConfig,
 } from "@/types/schemas/rank-tracking";
-import { SEARCH_ENGINE_LABELS } from "@/shared/search-engines";
 import { formatLocationLabel } from "@/shared/keyword-locations";
+import { SEARCH_ENGINE_LABELS } from "@/shared/search-engines";
 import {
   CpcCell,
   DeviceRankCell,
@@ -24,12 +24,20 @@ import type { SelectionAnchor } from "@/client/components/table/tableSelection";
 export const RANK_TRACKING_HEADER_CLASS =
   "text-xs uppercase tracking-wide text-muted-foreground";
 
-// keyword and the position columns name the engine in their tooltips (see
-// makeKeywordColumn / makeDeviceColumn) — the engine varies per tracker.
+const RIGHT_ALIGNED = {
+  headerClassName: "text-right",
+  cellClassName: "text-right tabular-nums",
+} as const;
+
 const HEADER_TOOLTIPS: Record<string, string> = {
+  keyword: "The search term being tracked in Google",
   volume: "Estimated monthly search volume from Google",
   kd: "Keyword difficulty score (0-100) — higher means harder to rank",
   cpc: "Average cost per click in Google Ads (USD)",
+  desktopPosition:
+    "Current Google ranking position, showing change from the comparison period",
+  mobilePosition:
+    "Current Google ranking position, showing change from the comparison period",
   url: "The page on your site that ranks for this keyword",
   serp: "Special result features appearing on the search results page (e.g. AI Overview, People Also Ask)",
 };
@@ -51,6 +59,7 @@ function makeVolumeColumn(locationLabel?: string): ColumnDef<RankTrackingRow> {
             : HEADER_TOOLTIPS.volume
         }
         className={RANK_TRACKING_HEADER_CLASS}
+        align="right"
       />
     ),
     size: 90,
@@ -58,6 +67,7 @@ function makeVolumeColumn(locationLabel?: string): ColumnDef<RankTrackingRow> {
       <VolumeCell value={getValue<number | undefined>() ?? null} />
     ),
     sortUndefined: "last",
+    meta: RIGHT_ALIGNED,
   };
 }
 
@@ -70,6 +80,7 @@ const kdColumn: ColumnDef<RankTrackingRow> = {
       label="KD"
       title={HEADER_TOOLTIPS.kd}
       className={RANK_TRACKING_HEADER_CLASS}
+      align="right"
     />
   ),
   size: 70,
@@ -77,6 +88,7 @@ const kdColumn: ColumnDef<RankTrackingRow> = {
     <ScoreBadge value={getValue<number | undefined>() ?? null} />
   ),
   sortUndefined: "last",
+  meta: { headerClassName: "text-right", cellClassName: "text-right" },
 };
 
 const cpcColumn: ColumnDef<RankTrackingRow> = {
@@ -88,6 +100,7 @@ const cpcColumn: ColumnDef<RankTrackingRow> = {
       label="CPC"
       title={HEADER_TOOLTIPS.cpc}
       className={RANK_TRACKING_HEADER_CLASS}
+      align="right"
     />
   ),
   size: 80,
@@ -95,6 +108,7 @@ const cpcColumn: ColumnDef<RankTrackingRow> = {
     <CpcCell value={getValue<number | undefined>() ?? null} />
   ),
   sortUndefined: "last",
+  meta: RIGHT_ALIGNED,
 };
 
 // Hidden column. The table always sorts by it first, so pinned keywords stay
@@ -106,10 +120,17 @@ const pinnedColumn: ColumnDef<RankTrackingRow> = {
   accessorFn: (row) => (row.pinned ? 0 : 1),
 };
 
+type RankTrackingActions = {
+  selectAnchorRef: MutableRefObject<SelectionAnchor | null>;
+  onKeywordClick: (row: RankTrackingRow) => void;
+  onSetPinned: (vars: { trackingKeywordId: string; pinned: boolean }) => void;
+  // Engine varies per tracker: the keyword row names it (empty when the page
+  // already scopes itself to one engine).
+  engineLabel?: string;
+};
+
 function makeKeywordColumn(
-  onKeywordClick: (row: RankTrackingRow) => void,
-  onSetPinned: (vars: { trackingKeywordId: string; pinned: boolean }) => void,
-  engineLabel: string,
+  actions: RankTrackingActions | undefined,
 ): ColumnDef<RankTrackingRow> {
   return {
     id: "keyword",
@@ -118,32 +139,40 @@ function makeKeywordColumn(
       <SortableHeader
         column={column}
         label="Keyword"
-        title={`The search term being tracked in ${engineLabel}`}
+        title={HEADER_TOOLTIPS.keyword}
         className={RANK_TRACKING_HEADER_CLASS}
       />
     ),
     cell: ({ row }) => (
       <div className="flex items-center gap-1.5">
-        <PinButton
-          pinned={row.original.pinned}
-          onClick={() =>
-            onSetPinned({
-              trackingKeywordId: row.original.trackingKeywordId,
-              pinned: !row.original.pinned,
-            })
-          }
-        />
-        <button
-          type="button"
-          className="text-left font-medium decoration-dotted underline-offset-2 hover:underline"
-          onClick={() => onKeywordClick(row.original)}
-          title="View position history"
-        >
-          {row.original.keyword}
-        </button>
-        <Badge variant="outline" size="sm">
-          {engineLabel}
-        </Badge>
+        {actions ? (
+          <>
+            <PinButton
+              pinned={row.original.pinned}
+              onClick={() =>
+                actions.onSetPinned({
+                  trackingKeywordId: row.original.trackingKeywordId,
+                  pinned: !row.original.pinned,
+                })
+              }
+            />
+            <button
+              type="button"
+              className="text-left font-medium decoration-dotted underline-offset-2 hover:underline"
+              onClick={() => actions.onKeywordClick(row.original)}
+              title="View position history"
+            >
+              {row.original.keyword}
+            </button>
+            {actions.engineLabel ? (
+              <Badge variant="outline" size="sm">
+                {actions.engineLabel}
+              </Badge>
+            ) : null}
+          </>
+        ) : (
+          <span className="font-medium">{row.original.keyword}</span>
+        )}
         {row.original.matchCase && (
           <Badge
             variant="secondary"
@@ -187,7 +216,6 @@ function PinButton({
 
 function makeDeviceColumn(
   device: "desktop" | "mobile",
-  engineLabel: string,
 ): ColumnDef<RankTrackingRow> {
   const id = device === "desktop" ? "desktopPosition" : "mobilePosition";
   return {
@@ -197,7 +225,7 @@ function makeDeviceColumn(
       <SortableHeader
         column={column}
         label="Position"
-        title={`Current ${engineLabel} ranking position, showing change from the comparison period`}
+        title={HEADER_TOOLTIPS[id]}
         className={RANK_TRACKING_HEADER_CLASS}
       />
     ),
@@ -252,42 +280,42 @@ function makeSerpColumn(
   };
 }
 
+/** Without `actions` the table is read-only: no selection, pins or history. */
 export function useRankTrackingColumns(options: {
   showDesktop: boolean;
   showMobile: boolean;
   domain: string;
-  searchEngine: RankTrackingConfig["searchEngine"];
-  selectAnchorRef: MutableRefObject<SelectionAnchor | null>;
-  onKeywordClick: (row: RankTrackingRow) => void;
-  onSetPinned: (vars: { trackingKeywordId: string; pinned: boolean }) => void;
+  actions?: RankTrackingActions;
+  searchEngine?: RankTrackingConfig["searchEngine"];
   locationName?: string | null;
 }): ColumnDef<RankTrackingRow>[] {
-  const {
-    showDesktop,
-    showMobile,
-    domain,
-    searchEngine,
-    selectAnchorRef,
-    onKeywordClick,
-    onSetPinned,
-    locationName,
-  } = options;
+  const { showDesktop, showMobile, domain, actions, searchEngine, locationName } =
+    options;
+  // The keyword row names the engine when the page shows more than one.
+  const engineLabel = searchEngine
+    ? SEARCH_ENGINE_LABELS[searchEngine]
+    : undefined;
+  const actionsWithEngine = useMemo(
+    () => (actions ? { ...actions, engineLabel } : actions),
+    [actions, engineLabel],
+  );
   const locationLabel = locationName
     ? formatLocationLabel(locationName, 2)
     : undefined;
   return useMemo(() => {
-    const engineLabel = SEARCH_ENGINE_LABELS[searchEngine];
-    const cols: ColumnDef<RankTrackingRow>[] = [
-      pinnedColumn,
-      makeSelectionColumn<RankTrackingRow>(selectAnchorRef),
-      makeKeywordColumn(onKeywordClick, onSetPinned, engineLabel),
-    ];
+    const cols: ColumnDef<RankTrackingRow>[] = [pinnedColumn];
+    if (actionsWithEngine) {
+      cols.push(
+        makeSelectionColumn<RankTrackingRow>(actionsWithEngine.selectAnchorRef),
+      );
+    }
+    cols.push(makeKeywordColumn(actionsWithEngine));
     if (showDesktop) {
-      cols.push(makeDeviceColumn("desktop", engineLabel));
+      cols.push(makeDeviceColumn("desktop"));
       cols.push(makeUrlColumn("desktop", domain));
     }
     if (showMobile) {
-      cols.push(makeDeviceColumn("mobile", engineLabel));
+      cols.push(makeDeviceColumn("mobile"));
       cols.push(makeUrlColumn("mobile", domain));
     }
     cols.push(makeVolumeColumn(locationLabel), kdColumn, cpcColumn);
@@ -298,14 +326,5 @@ export function useRankTrackingColumns(options: {
       cols.push(makeSerpColumn("mobile"));
     }
     return cols;
-  }, [
-    showDesktop,
-    showMobile,
-    domain,
-    searchEngine,
-    selectAnchorRef,
-    onKeywordClick,
-    onSetPinned,
-    locationLabel,
-  ]);
+  }, [showDesktop, showMobile, domain, actionsWithEngine, locationLabel]);
 }

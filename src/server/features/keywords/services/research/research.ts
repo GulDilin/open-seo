@@ -7,11 +7,13 @@ import {
   getCached,
   setCached,
 } from "@/server/lib/r2-cache";
-import { KeywordResearchRepository } from "@/server/features/keywords/repositories/KeywordResearchRepository";
 import type { KeywordResearchRow } from "@/types/keywords";
 import type { ResolvedResearchKeywordsInput } from "@/types/schemas/keywords";
 import { z } from "zod";
 import { getKeywordDataProvider } from "@/shared/keyword-locations";
+import { escapeLikeTerm, joinClauses } from "@/server/lib/dataforseo/filters";
+import { wildcardAnchor } from "@/shared/keyword-wildcard";
+import { hasKeywordWildcard, keywordWildcardError } from "@/shared/keyword-wildcard";
 import {
   interleaveRows,
   normalizeKeyword,
@@ -27,6 +29,7 @@ import {
   fetchResearchRowsBySource,
   fetchWordstatResearchRows,
 } from "./research-data";
+import { persistRows } from "./researchPersist";
 import { getSeoProviderStatuses } from "@/server/lib/seo-providers/providers";
 import {
   MIN_NON_SEED_FOR_AUTO,
@@ -88,7 +91,11 @@ async function fetchRowsFromSource(
   input: ResolvedResearchKeywordsInput,
   seedKeyword: string,
   billingCustomer: BillingCustomerContext,
-  opts: { creditFeature?: CreditFeature; resultLimit?: number } = {},
+  opts: {
+  creditFeature?: CreditFeature;
+  resultLimit?: number;
+  filters?: unknown[];
+} = {},
 ): Promise<EnrichedKeyword[]> {
   return fetchResearchRowsBySource(
     {
@@ -100,6 +107,7 @@ async function fetchRowsFromSource(
       includeClickstreamData: input.clickstream,
       ignoreSynonyms: !input.groupKeywords,
       creditFeature: opts.creditFeature,
+      ...(opts.filters ? { filters: opts.filters } : {}),
     },
     billingCustomer,
   );
@@ -114,6 +122,36 @@ async function fetchRowsFromSource(
  * SERP-adjacency noise — so related is only a fallback for obscure seeds
  * where the blend comes back thin.
  */
+async function fetchWildcardRows(
+  input: ResolvedResearchKeywordsInput,
+  seedKeyword: string,
+  billingCustomer: BillingCustomerContext,
+  creditFeature?: CreditFeature,
+): Promise<ResearchResult> {
+  const pattern = seedKeyword
+    .replace(/\s+/g, " ")
+    .replace(/\*+/g, "*")
+    .split("*")
+    .map(escapeLikeTerm)
+    .join("%");
+  const filters = joinClauses(
+    [pattern, `${pattern} %`, `% ${pattern}`, `% ${pattern} %`].map((value) => [
+      "keyword",
+      "like",
+      value,
+    ]),
+    "or",
+  );
+  const rows = await fetchRowsFromSource(
+    "suggestions",
+    input,
+    wildcardAnchor(seedKeyword),
+    billingCustomer,
+    { creditFeature, filters },
+  );
+  return { rows, source: "suggestions", usedFallback: false };
+}
+
 async function fetchAutoRows(
   input: ResolvedResearchKeywordsInput,
   seedKeyword: string,
@@ -257,32 +295,6 @@ async function buildResearchCacheKey(
   });
 }
 
-function persistRows(
-  input: ResolvedResearchKeywordsInput,
-  rows: EnrichedKeyword[],
-): Promise<void> {
-  return Promise.all(
-    rows.map((row) =>
-      KeywordResearchRepository.upsertKeywordMetric({
-        projectId: input.projectId,
-        keyword: row.keyword,
-        locationCode: input.locationCode,
-        languageCode: input.languageCode,
-        searchVolume: row.searchVolume,
-        cpc: row.cpc,
-        competition: row.competition,
-        keywordDifficulty: row.keywordDifficulty,
-        intent: row.intent,
-        monthlySearchesJson: JSON.stringify(row.trend),
-      }),
-    ),
-  ).then(
-    () => undefined,
-    (error: unknown) => {
-      console.error("keywords.research.persist-metrics failed:", error);
-    },
-  );
-}
 
 export async function research(
   input: ResolvedResearchKeywordsInput,
@@ -298,6 +310,9 @@ export async function research(
   }
 
   const seedKeyword = uniqueKeywords[0];
+  const wildcardError = keywordWildcardError(seedKeyword, input.locationCode);
+  if (wildcardError) throw new AppError("VALIDATION_ERROR", wildcardError);
+  const wildcard = hasKeywordWildcard(seedKeyword);
   const provider = getKeywordDataProvider(input.locationCode);
   // China has no keyword-volume source at all. Fail before any paid call with
   // an actionable message — rank tracking and SERP analysis still work there.
@@ -313,9 +328,11 @@ export async function research(
   const effectiveInput: ResolvedResearchKeywordsInput =
     provider === "google_ads" || provider === "wordstat"
       ? { ...input, mode: "auto", clickstream: false, groupKeywords: false }
-      : input.locationName
-        ? { ...input, clickstream: false }
-        : input;
+      : {
+          ...input,
+          mode: wildcard ? "suggestions" : input.mode,
+          clickstream: input.locationName ? false : input.clickstream,
+        };
   const mode = effectiveInput.mode ?? "auto";
   const cacheKey = await buildResearchCacheKey(
     effectiveInput,
@@ -372,7 +389,14 @@ export async function research(
               billingCustomer,
               creditFeature,
             )
-          : provider === "google_ads"
+          : wildcard
+            ? await fetchWildcardRows(
+                effectiveInput,
+                seedKeyword,
+                billingCustomer,
+                creditFeature,
+              )
+            : provider === "google_ads"
             ? await fetchGoogleAdsRows(
                 effectiveInput,
                 seedKeyword,

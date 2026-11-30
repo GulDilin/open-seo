@@ -15,12 +15,14 @@ vi.mock("./RankTrackingKeywordService", () => ({
 const googleConfig = {
   id: "cfg_google",
   projectId: "proj_1",
+  organizationId: "org_1",
   domain: "site.example",
   searchEngine: "google",
 } as const;
 const yandexConfig = {
   id: "cfg_yandex",
   projectId: "proj_1",
+  organizationId: "org_1",
   domain: "site.example",
   searchEngine: "yandex",
 } as const;
@@ -37,7 +39,7 @@ beforeEach(() => {
   addKeywords.mockResolvedValue({
     added: 1,
     addedIds: ["kw_1"],
-    scheduledEstimate: undefined,
+    scheduledEstimate: undefined, overLimit: undefined,
   });
 });
 
@@ -67,7 +69,7 @@ describe("syncAutoImportedKeywords", () => {
       expect(call[0].subtract).toBe("domain");
     }
     const calls = Object.fromEntries(
-      addKeywords.mock.calls.map((call) => [call[0], call[2]]),
+      addKeywords.mock.calls.map((call) => [call[0].configId, call[1]]),
     );
     expect(calls.cfg_google).toEqual(["google query"]);
     expect(calls.cfg_yandex).toEqual(["yandex query"]);
@@ -96,7 +98,7 @@ describe("syncAutoImportedKeywords", () => {
 
     await syncAutoImportedKeywords([googleConfig]);
 
-    expect(addKeywords.mock.calls[0][2]).toHaveLength(
+    expect(addKeywords.mock.calls[0][1]).toHaveLength(
       AUTO_IMPORT_KEYWORDS_PER_CONFIG,
     );
     expect(panelGet.mock.calls[0][0].limit).toBe(
@@ -126,7 +128,7 @@ describe("syncAutoImportedKeywords", () => {
       .mockResolvedValueOnce({
         added: 1,
         addedIds: ["kw_2"],
-        scheduledEstimate: undefined,
+        scheduledEstimate: undefined, overLimit: undefined,
       });
 
     const added = await syncAutoImportedKeywords([

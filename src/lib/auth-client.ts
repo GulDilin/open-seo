@@ -23,6 +23,8 @@ export const authClient = createAuthClient({
     // disagrees with the server.
     organizationClient({ ac: orgAccessControl, roles: orgRoles }),
     inferAdditionalFields({ user: userAdditionalFields }),
+    // signIn.oauth2, for Sign in with ChatGPT (hosted only).
+    genericOAuthClient(),
   ],
 });
 

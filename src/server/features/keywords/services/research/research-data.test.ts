@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/server/lib/dataforseo", () => ({
   createDataforseoClient: vi.fn(),
 }));
+// persistRows (moved here) pulls the db client in; this test only maps rows.
+vi.mock("@/db", () => ({ db: {} }));
 
 import type { AdsKeywordIdeaItem } from "@/server/lib/dataforseo";
 import { mapAdsKeywordItems } from "./research-data";

@@ -22,7 +22,7 @@ import {
   percentDelta,
   positionDelta,
   TotalsTable,
-} from "@/client/features/search-performance/SearchPerformanceParts";
+} from "@/client/features/search-performance/WebmasterTotalsTables";
 import { getBingSearchPerformance } from "@/serverFunctions/bingWebmaster";
 import {
   BING_DATE_RANGES,
