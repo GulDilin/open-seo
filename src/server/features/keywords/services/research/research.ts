@@ -13,7 +13,10 @@ import { z } from "zod";
 import { getKeywordDataProvider } from "@/shared/keyword-locations";
 import { escapeLikeTerm, joinClauses } from "@/server/lib/dataforseo/filters";
 import { wildcardAnchor } from "@/shared/keyword-wildcard";
-import { hasKeywordWildcard, keywordWildcardError } from "@/shared/keyword-wildcard";
+import {
+  hasKeywordWildcard,
+  keywordWildcardError,
+} from "@/shared/keyword-wildcard";
 import {
   interleaveRows,
   normalizeKeyword,
@@ -92,10 +95,10 @@ async function fetchRowsFromSource(
   seedKeyword: string,
   billingCustomer: BillingCustomerContext,
   opts: {
-  creditFeature?: CreditFeature;
-  resultLimit?: number;
-  filters?: unknown[];
-} = {},
+    creditFeature?: CreditFeature;
+    resultLimit?: number;
+    filters?: unknown[];
+  } = {},
 ): Promise<EnrichedKeyword[]> {
   return fetchResearchRowsBySource(
     {
@@ -295,7 +298,6 @@ async function buildResearchCacheKey(
   });
 }
 
-
 export async function research(
   input: ResolvedResearchKeywordsInput,
   billingCustomer: BillingCustomerContext,
@@ -397,26 +399,26 @@ export async function research(
                 creditFeature,
               )
             : provider === "google_ads"
-            ? await fetchGoogleAdsRows(
-                effectiveInput,
-                seedKeyword,
-                billingCustomer,
-                creditFeature,
-              )
-            : mode === "auto"
-              ? await fetchAutoRows(
+              ? await fetchGoogleAdsRows(
                   effectiveInput,
                   seedKeyword,
                   billingCustomer,
                   creditFeature,
                 )
-              : await fetchManualRows(
-                  mode,
-                  effectiveInput,
-                  seedKeyword,
-                  billingCustomer,
-                  creditFeature,
-                );
+              : mode === "auto"
+                ? await fetchAutoRows(
+                    effectiveInput,
+                    seedKeyword,
+                    billingCustomer,
+                    creditFeature,
+                  )
+                : await fetchManualRows(
+                    mode,
+                    effectiveInput,
+                    seedKeyword,
+                    billingCustomer,
+                    creditFeature,
+                  );
 
   await setCached(cacheKey, result, CACHE_TTL.researchResult);
   // Keyword metrics are stored per country, so local rows are not persisted.

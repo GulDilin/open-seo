@@ -23,7 +23,8 @@ import type { CrawlThrottleState } from "@/server/lib/audit/crawl-throttle";
 import {
   BROKEN_LINKS_SQL,
   EXTERNAL_LINKS_SQL,
-  FRONTIER_CLAIM_SQL,  FRONTIER_DISCOVER_SQL,
+  FRONTIER_CLAIM_SQL,
+  FRONTIER_DISCOVER_SQL,
   ORPHAN_PAGES_SQL,
   SCRATCHPAD_SCHEMA_SQL,
 } from "@/server/features/audit/scratchpad-sql";

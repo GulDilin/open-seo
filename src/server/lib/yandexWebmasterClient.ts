@@ -496,7 +496,11 @@ export function createYandexWebmasterClient(opts: {
           // Yandex datetimes ("2019-07-18T00:00:00.000+03:00") — only the day
           // is meaningful, and slicing keeps Yandex's local day.
           const date = point.date.slice(0, 10);
-          const day = byDate.get(date) ?? { date, impressions: null, clicks: null };
+          const day = byDate.get(date) ?? {
+            date,
+            impressions: null,
+            clicks: null,
+          };
           day[metric] = point.value ?? null;
           byDate.set(date, day);
         }

@@ -48,7 +48,8 @@ function SeoApiStatusBanners({
               Serper / Yandex / Bright Data / Google Ads) to use OpenSEO
               features. See the quick steps on the {helpLink}.
             </>
-          )}        </AppBanner>
+          )}{" "}
+        </AppBanner>
       ) : null}
 
       {seoApiKeyStatusError ? (
@@ -125,7 +126,8 @@ function MissingSeoSetupModal({ onClose }: { onClose: () => void }) {
                 </>
               ) : (
                 "Connect an SEO data provider to start using OpenSEO — a DataForSEO key, or Serper / Yandex Search API / Bright Data / Google Ads credentials."
-              )}            </DialogDescription>
+              )}{" "}
+            </DialogDescription>
           </div>
         </DialogHeader>
         <DialogFooter>

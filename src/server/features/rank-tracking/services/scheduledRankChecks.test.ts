@@ -424,5 +424,3 @@ describe("runScheduledRankChecks", () => {
     expect(mocks.beginRankCheckRun).toHaveBeenCalledTimes(1);
   });
 });
-
-

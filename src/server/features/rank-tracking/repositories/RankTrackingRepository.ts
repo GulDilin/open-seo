@@ -34,9 +34,7 @@ import {
   getDomainEngineSummaries,
   getDomainEngineTopPages,
 } from "./snapshotQueries";
-import {
-  keywordsQueries,
-} from "./keywordsQueries";
+import { keywordsQueries } from "./keywordsQueries";
 import {
   tryCreateRun,
   updateRun,

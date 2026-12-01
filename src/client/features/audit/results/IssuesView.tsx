@@ -253,33 +253,33 @@ function AffectedUrlList({
                   ? targetUrl[1]
                   : null;
               return (
-              <div
-                key={issue.id}
-                className="px-3 py-1.5 text-sm flex flex-col gap-0.5 border-b border-border last:border-b-0"
-              >
-                <a
-                  className="text-foreground/80 truncate hover:underline"
-                  href={issue.pageUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  title={issue.pageUrl}
+                <div
+                  key={issue.id}
+                  className="px-3 py-1.5 text-sm flex flex-col gap-0.5 border-b border-border last:border-b-0"
                 >
-                  {issue.pageUrl}
-                </a>
-                {target ? (
-                  <span className="truncate pl-3" title={target}>
-                    <SafeExternalLink
-                      url={target}
-                      label={`↪ ${target}`}
-                      className="text-xs text-muted-foreground hover:underline"
-                    />
-                  </span>
-                ) : null}
-                <IssueDetails
-                  detailsJson={issue.detailsJson}
-                  exceptKeys={target ? ["targetUrl"] : []}
-                />
-              </div>
+                  <a
+                    className="text-foreground/80 truncate hover:underline"
+                    href={issue.pageUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={issue.pageUrl}
+                  >
+                    {issue.pageUrl}
+                  </a>
+                  {target ? (
+                    <span className="truncate pl-3" title={target}>
+                      <SafeExternalLink
+                        url={target}
+                        label={`↪ ${target}`}
+                        className="text-xs text-muted-foreground hover:underline"
+                      />
+                    </span>
+                  ) : null}
+                  <IssueDetails
+                    detailsJson={issue.detailsJson}
+                    exceptKeys={target ? ["targetUrl"] : []}
+                  />
+                </div>
               );
             })}
             {remaining > 0 && (

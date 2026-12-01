@@ -40,7 +40,6 @@ vi.mock("./research-data", async (importOriginal) => ({
     .mapAdsKeywordItems,
   fetchResearchRowsBySource: mocks.fetchRows,
   fetchGoogleAdsResearchRows: mocks.fetchAdsRows,
-
 }));
 vi.mock("@/server/lib/dataforseo", () => ({
   createDataforseoClient: () => ({

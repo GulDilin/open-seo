@@ -22,10 +22,9 @@ vi.mock(
   "@/server/features/yandex/repositories/YandexConnectionRepository",
   () => ({ YandexConnectionRepository: {} }),
 );
-vi.mock(
-  "@/server/features/bing/repositories/BingConnectionRepository",
-  () => ({ BingConnectionRepository: {} }),
-);
+vi.mock("@/server/features/bing/repositories/BingConnectionRepository", () => ({
+  BingConnectionRepository: {},
+}));
 vi.mock("@/server/features/reports/repositories/ReportRepository", () => ({
   ReportRepository: {},
 }));

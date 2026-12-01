@@ -78,7 +78,6 @@ export const FRONTIER_CLAIM_SQL = `
   LIMIT ?
 `;
 
-
 /**
  * Queue one link-discovered URL. Already-seen URLs keep their row (the
  * global dedup), except that a pending row with no click depth yet — almost

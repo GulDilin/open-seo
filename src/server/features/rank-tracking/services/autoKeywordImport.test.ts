@@ -39,7 +39,8 @@ beforeEach(() => {
   addKeywords.mockResolvedValue({
     added: 1,
     addedIds: ["kw_1"],
-    scheduledEstimate: undefined, overLimit: undefined,
+    scheduledEstimate: undefined,
+    overLimit: undefined,
   });
 });
 
@@ -128,7 +129,8 @@ describe("syncAutoImportedKeywords", () => {
       .mockResolvedValueOnce({
         added: 1,
         addedIds: ["kw_2"],
-        scheduledEstimate: undefined, overLimit: undefined,
+        scheduledEstimate: undefined,
+        overLimit: undefined,
       });
 
     const added = await syncAutoImportedKeywords([

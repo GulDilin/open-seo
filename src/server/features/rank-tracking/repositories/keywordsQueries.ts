@@ -173,7 +173,6 @@ async function setKeywordsPinned(
   return updatedIds;
 }
 
-
 export const keywordsQueries = {
   getKeywordsForConfig,
   getTopKeywordsForProject,

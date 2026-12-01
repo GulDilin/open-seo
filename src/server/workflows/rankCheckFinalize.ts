@@ -203,7 +203,6 @@ async function markRankCheckRunFailed(input: {
   });
 }
 
-
 export const rankCheckFinalize = {
   finalizeRankCheckRun,
   markRankCheckRunFailed,

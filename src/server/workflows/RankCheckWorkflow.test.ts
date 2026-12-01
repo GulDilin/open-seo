@@ -140,7 +140,6 @@ beforeEach(() => {
   mocks.runQueuedCheck.mockResolvedValue({ stragglers: [], timedOut: false });
 });
 
-
 describe("rank check workflow credit ceiling", () => {
   beforeEach(() => {
     mocks.getConfigById.mockResolvedValue({ isActive: true });
@@ -416,4 +415,3 @@ describe("rank check goto URLs", () => {
     );
   });
 });
-

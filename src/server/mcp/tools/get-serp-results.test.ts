@@ -293,60 +293,60 @@ describe("get_serp_results", () => {
   });
 });
 
-  it("serves organic rows from serper mapped into the tool schema", async () => {
-    mocks.resolveSerpProvider.mockResolvedValue("serper");
-    mocks.serperSearch.mockResolvedValue({
-      organic: [
-        {
-          position: 1,
-          title: "Best SEO Tools",
-          link: "https://www.example.com/tools",
-          snippet: "A curated list.",
-        },
-      ],
-    });
-
-    const result = await getSerpResultsTool.handler(args, toolContext);
-
-    expect(mocks.resolveSerpProvider).toHaveBeenCalledWith("google", {
-      cityLevel: false,
-    });
-    expect(mocks.serperSearch).toHaveBeenCalledWith({
-      keyword: "seo tools",
-      country: "us",
-      language: "en",
-      depth: 10,
-    });
-    expect(mocks.createDataforseoClient).not.toHaveBeenCalled();
-    const row = result.structuredContent?.results[0];
-    expect(row?.ok).toBe(true);
-    if (row?.ok) {
-      expect(row.items[0]).toEqual({
-        type: "organic",
-        rank: 1,
-        bestPosition: 1,
-        seenIn: 1,
+it("serves organic rows from serper mapped into the tool schema", async () => {
+  mocks.resolveSerpProvider.mockResolvedValue("serper");
+  mocks.serperSearch.mockResolvedValue({
+    organic: [
+      {
+        position: 1,
         title: "Best SEO Tools",
-        url: "https://www.example.com/tools",
-        domain: "example.com",
-        description: "A curated list.",
-      });
-    }
+        link: "https://www.example.com/tools",
+        snippet: "A curated list.",
+      },
+    ],
   });
 
-  it("reports the resolver's error per query instead of a metered fallback", async () => {
-    mocks.resolveSerpProvider.mockRejectedValue(
-      new Error(
-        'No SERP provider configured for engine "google". Set one of: SERPER_API_KEY, DATAFORSEO_API_KEY.',
-      ),
-    );
+  const result = await getSerpResultsTool.handler(args, toolContext);
 
-    const result = await getSerpResultsTool.handler(args, toolContext);
-
-    expect(mocks.createDataforseoClient).not.toHaveBeenCalled();
-    const failed = result.structuredContent?.results[0];
-    expect(failed?.ok).toBe(false);
-    if (failed && !failed.ok) {
-      expect(failed.error).toContain("No SERP provider configured");
-    }
+  expect(mocks.resolveSerpProvider).toHaveBeenCalledWith("google", {
+    cityLevel: false,
   });
+  expect(mocks.serperSearch).toHaveBeenCalledWith({
+    keyword: "seo tools",
+    country: "us",
+    language: "en",
+    depth: 10,
+  });
+  expect(mocks.createDataforseoClient).not.toHaveBeenCalled();
+  const row = result.structuredContent?.results[0];
+  expect(row?.ok).toBe(true);
+  if (row?.ok) {
+    expect(row.items[0]).toEqual({
+      type: "organic",
+      rank: 1,
+      bestPosition: 1,
+      seenIn: 1,
+      title: "Best SEO Tools",
+      url: "https://www.example.com/tools",
+      domain: "example.com",
+      description: "A curated list.",
+    });
+  }
+});
+
+it("reports the resolver's error per query instead of a metered fallback", async () => {
+  mocks.resolveSerpProvider.mockRejectedValue(
+    new Error(
+      'No SERP provider configured for engine "google". Set one of: SERPER_API_KEY, DATAFORSEO_API_KEY.',
+    ),
+  );
+
+  const result = await getSerpResultsTool.handler(args, toolContext);
+
+  expect(mocks.createDataforseoClient).not.toHaveBeenCalled();
+  const failed = result.structuredContent?.results[0];
+  expect(failed?.ok).toBe(false);
+  if (failed && !failed.ok) {
+    expect(failed.error).toContain("No SERP provider configured");
+  }
+});

@@ -205,5 +205,4 @@ function checkAuthMode(env: EnvRecord, items: PreflightItem[]): void {
   });
 }
 
-
 export { checkAuthMode };

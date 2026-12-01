@@ -402,10 +402,7 @@ async function getSearchTrend(input: {
     dateFrom,
     dateTo,
   };
-  const points = await client.getQueryHistory(
-    connection.hostId,
-    historyInput,
-  );
+  const points = await client.getQueryHistory(connection.hostId, historyInput);
   const trend = buildYandexDailyTrend(points);
   if (trend.length === 0) {
     return {
@@ -423,10 +420,7 @@ async function getSearchTrend(input: {
 
   // Compare with the same-length window before the REPORTED span, so a site
   // with clamped history compares like-for-like windows.
-  const window = previousPeriod(
-    trend[0].date,
-    trend[trend.length - 1].date,
-  );
+  const window = previousPeriod(trend[0].date, trend[trend.length - 1].date);
   let prevTotals: YandexTrendTotals | null = null;
   let prevError: string | null = null;
   try {

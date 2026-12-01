@@ -260,23 +260,23 @@ function createAuth() {
         // would fail at runtime on a self-host — disable the whole lane.
         { ...baseAuthConfig.emailAndPassword, enabled: false }
       : {
-      ...baseAuthConfig.emailAndPassword,
-      requireEmailVerification: !bypassEmail,
-      resetPasswordTokenExpiresIn: 60 * 60,
-      revokeSessionsOnPasswordReset: true,
-      // Standalone: the operator's create-user call must not mint a session
-      // for anyone, and there is no email to carry a reset link.
-      ...(standalone
-        ? { autoSignIn: false }
-        : {
-            sendResetPassword: async ({ user, url }) => {
-              await sendHostedPasswordResetEmail({
-                email: user.email,
-                resetUrl: url,
-              });
-            },
-          }),
-      },
+          ...baseAuthConfig.emailAndPassword,
+          requireEmailVerification: !bypassEmail,
+          resetPasswordTokenExpiresIn: 60 * 60,
+          revokeSessionsOnPasswordReset: true,
+          // Standalone: the operator's create-user call must not mint a session
+          // for anyone, and there is no email to carry a reset link.
+          ...(standalone
+            ? { autoSignIn: false }
+            : {
+                sendResetPassword: async ({ user, url }) => {
+                  await sendHostedPasswordResetEmail({
+                    email: user.email,
+                    resetUrl: url,
+                  });
+                },
+              }),
+        },
     emailVerification: bypassEmail
       ? undefined
       : {

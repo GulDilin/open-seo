@@ -205,9 +205,7 @@ export function buildBingWeeklyTrend(
 
 export type BingTrendTotals = { clicks: number; impressions: number };
 
-export function sumBingTrendTotals(
-  trend: BingTrendPoint[],
-): BingTrendTotals {
+export function sumBingTrendTotals(trend: BingTrendPoint[]): BingTrendTotals {
   let clicks = 0;
   let impressions = 0;
   for (const week of trend) {

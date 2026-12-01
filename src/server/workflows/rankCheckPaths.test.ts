@@ -305,4 +305,3 @@ describe("provider check paths", () => {
     expect(mocks.insertSnapshots).not.toHaveBeenCalled();
   });
 });
-

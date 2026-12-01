@@ -142,7 +142,6 @@ beforeEach(() => {
   mocks.runQueuedCheck.mockResolvedValue({ stragglers: [], timedOut: false });
 });
 
-
 describe("rank check workflow provider selection", () => {
   beforeEach(() => {
     mocks.getConfigById.mockResolvedValue({ isActive: true });
@@ -264,4 +263,3 @@ describe("rank check workflow provider selection", () => {
     expect(mocks.runQueuedCheck).not.toHaveBeenCalled();
   });
 });
-

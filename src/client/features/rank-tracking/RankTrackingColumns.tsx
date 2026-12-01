@@ -283,9 +283,7 @@ export function useRankTrackingColumns(options: {
   return useMemo(() => {
     const cols: ColumnDef<RankTrackingRow>[] = [pinnedColumn];
     if (actions) {
-      cols.push(
-        makeSelectionColumn<RankTrackingRow>(actions.selectAnchorRef),
-      );
+      cols.push(makeSelectionColumn<RankTrackingRow>(actions.selectAnchorRef));
     }
     cols.push(makeKeywordColumn(actions));
     if (showDesktop) {
