@@ -37,7 +37,7 @@ beforeEach(() => {
     INSERT INTO projects VALUES ('p1'), ('p2');
   `);
   state.database.exec(
-    readFileSync("drizzle/sqlite/0080_lethal_miss_america.sql", "utf8"),
+    readFileSync("drizzle/sqlite/0065_lethal_miss_america.sql", "utf8"),
   );
 });
 
