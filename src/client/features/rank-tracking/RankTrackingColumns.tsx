@@ -6,12 +6,8 @@ import { ScoreBadge } from "@/client/components/table/ScoreBadge";
 import { Badge } from "@/client/components/ui/badge";
 import { Button } from "@/client/components/ui/button";
 import { SortableHeader } from "@/client/components/table/SortableHeader";
-import type {
-  RankTrackingRow,
-  RankTrackingConfig,
-} from "@/types/schemas/rank-tracking";
+import type { RankTrackingRow } from "@/types/schemas/rank-tracking";
 import { formatLocationLabel } from "@/shared/keyword-locations";
-import { SEARCH_ENGINE_LABELS } from "@/shared/search-engines";
 import {
   CpcCell,
   DeviceRankCell,
@@ -124,9 +120,6 @@ type RankTrackingActions = {
   selectAnchorRef: MutableRefObject<SelectionAnchor | null>;
   onKeywordClick: (row: RankTrackingRow) => void;
   onSetPinned: (vars: { trackingKeywordId: string; pinned: boolean }) => void;
-  // Engine varies per tracker: the keyword row names it (empty when the page
-  // already scopes itself to one engine).
-  engineLabel?: string;
 };
 
 function makeKeywordColumn(
@@ -164,11 +157,6 @@ function makeKeywordColumn(
             >
               {row.original.keyword}
             </button>
-            {actions.engineLabel ? (
-              <Badge variant="outline" size="sm">
-                {actions.engineLabel}
-              </Badge>
-            ) : null}
           </>
         ) : (
           <span className="font-medium">{row.original.keyword}</span>
@@ -286,30 +274,20 @@ export function useRankTrackingColumns(options: {
   showMobile: boolean;
   domain: string;
   actions?: RankTrackingActions;
-  searchEngine?: RankTrackingConfig["searchEngine"];
   locationName?: string | null;
 }): ColumnDef<RankTrackingRow>[] {
-  const { showDesktop, showMobile, domain, actions, searchEngine, locationName } =
-    options;
-  // The keyword row names the engine when the page shows more than one.
-  const engineLabel = searchEngine
-    ? SEARCH_ENGINE_LABELS[searchEngine]
-    : undefined;
-  const actionsWithEngine = useMemo(
-    () => (actions ? { ...actions, engineLabel } : actions),
-    [actions, engineLabel],
-  );
+  const { showDesktop, showMobile, domain, actions, locationName } = options;
   const locationLabel = locationName
     ? formatLocationLabel(locationName, 2)
     : undefined;
   return useMemo(() => {
     const cols: ColumnDef<RankTrackingRow>[] = [pinnedColumn];
-    if (actionsWithEngine) {
+    if (actions) {
       cols.push(
-        makeSelectionColumn<RankTrackingRow>(actionsWithEngine.selectAnchorRef),
+        makeSelectionColumn<RankTrackingRow>(actions.selectAnchorRef),
       );
     }
-    cols.push(makeKeywordColumn(actionsWithEngine));
+    cols.push(makeKeywordColumn(actions));
     if (showDesktop) {
       cols.push(makeDeviceColumn("desktop"));
       cols.push(makeUrlColumn("desktop", domain));
@@ -326,5 +304,5 @@ export function useRankTrackingColumns(options: {
       cols.push(makeSerpColumn("mobile"));
     }
     return cols;
-  }, [showDesktop, showMobile, domain, actionsWithEngine, locationLabel]);
+  }, [showDesktop, showMobile, domain, actions, locationLabel]);
 }
