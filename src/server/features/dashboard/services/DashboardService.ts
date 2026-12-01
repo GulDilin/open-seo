@@ -7,6 +7,8 @@ import { AuditRepository } from "@/server/features/audit/repositories/AuditRepos
 import { getIssueTypePageCountsForAudit } from "@/server/features/audit/repositories/auditSummaryQueries";
 import { Ga4ConnectionRepository } from "@/server/features/ga4/repositories/Ga4ConnectionRepository";
 import { GscConnectionRepository } from "@/server/features/gsc/repositories/GscConnectionRepository";
+import { BingConnectionRepository } from "@/server/features/bing/repositories/BingConnectionRepository";
+import { YandexConnectionRepository } from "@/server/features/yandex/repositories/YandexConnectionRepository";
 import { ReportRepository } from "@/server/features/reports/repositories/ReportRepository";
 
 export type DashboardActivation = {
@@ -17,6 +19,10 @@ export type DashboardActivation = {
     cardDismissedAt: string | null;
   };
   gsc: { connected: boolean; siteUrl: string | null };
+  // Drive the dashboard's Yandex/Bing trend cards, which render only when the
+  // matching connection exists.
+  yandex: { connected: boolean };
+  bing: { connected: boolean };
   mcp: {
     authorizedAt: string | null;
     firstToolCallAt: string | null;
@@ -63,6 +69,8 @@ async function getActivation(input: {
   const [
     ga4,
     gsc,
+    yandex,
+    bing,
     orgActivation,
     projectActivation,
     projectCount,
@@ -74,6 +82,8 @@ async function getActivation(input: {
   ] = await Promise.all([
     Ga4ConnectionRepository.getByProjectId(input.projectId),
     GscConnectionRepository.getByProjectId(input.projectId),
+    YandexConnectionRepository.getByProjectId(input.projectId),
+    BingConnectionRepository.getByProjectId(input.projectId),
     ActivationRepository.getOrganizationActivation(input.organizationId),
     ActivationRepository.getProjectActivation(input.projectId),
     ProjectRepository.countProjects(input.organizationId),
@@ -95,6 +105,8 @@ async function getActivation(input: {
       cardDismissedAt: projectActivation?.ga4CardDismissedAt ?? null,
     },
     gsc: { connected: gsc !== null, siteUrl: gsc?.siteUrl ?? null },
+    yandex: { connected: yandex !== null },
+    bing: { connected: bing !== null },
     mcp: {
       authorizedAt: orgActivation?.firstMcpAuthorizedAt ?? null,
       firstToolCallAt: orgActivation?.firstMcpToolCallAt ?? null,
