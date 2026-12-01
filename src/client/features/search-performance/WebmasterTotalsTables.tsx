@@ -27,6 +27,7 @@ import {
   formatPosition,
 } from "@/client/features/search-performance/SearchPerformanceColumns";
 import type { Report } from "@/client/features/search-performance/SearchPerformanceColumns";
+import { formatDayLabel } from "@/client/lib/day-label";
 
 type Delta = { text: string; improved: boolean } | null;
 
@@ -128,16 +129,6 @@ const trendChartConfig = {
   impressions: { label: "Impressions", color: "var(--chart-2)" },
 } satisfies ChartConfig;
 
-function formatTrendDay(date: string): string {
-  // Construct in local time: Date.parse("2026-08-01") is UTC midnight, which
-  // toLocaleDateString would render as the previous day west of Greenwich.
-  const [year, month, day] = date.split("-").map(Number);
-  return new Date(year, month - 1, day).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
-}
-
 /** The impressions/clicks line chart for the Yandex and Bing pages — the GSC
  *  chart's style with only the two metrics those engines report a series for.
  *  Points are daily (Yandex) or weekly buckets (Bing). Each line runs on its
@@ -154,14 +145,14 @@ export function WebmasterTrendChart({
     >
       <LineChart data={trend} margin={{ top: 8, right: 8, bottom: 0, left: 8 }}>
         <ChartGrid />
-        <ChartXAxis dataKey="date" tickFormatter={formatTrendDay} />
+        <ChartXAxis dataKey="date" tickFormatter={formatDayLabel} />
         <ChartYAxis yAxisId="clicks" hide domain={[0, "auto"]} />
         <ChartYAxis yAxisId="impressions" hide domain={[0, "auto"]} />
         <ChartTooltip
           content={
             <ChartTooltipContent
               labelFormatter={(label: unknown) =>
-                typeof label === "string" ? formatTrendDay(label) : ""
+                typeof label === "string" ? formatDayLabel(label) : ""
               }
               valueFormatter={(value) => formatCount(Number(value))}
             />
