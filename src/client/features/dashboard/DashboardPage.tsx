@@ -27,6 +27,7 @@ import {
   GscCard,
 } from "@/client/features/dashboard/DashboardCards";
 import { DashboardDomainRatingCard } from "./DashboardDomainRatingCard";
+import { BingTrendCard, YandexTrendCard } from "./WebmasterTrendCards";
 import { Ga4Card } from "@/client/features/dashboard/Ga4Card";
 import { WorkspaceMergeBanner } from "@/client/features/dashboard/WorkspaceMergeBanner";
 import { QueryError } from "@/client/components/QueryState";
@@ -198,6 +199,14 @@ export function DashboardPage({
               connected={gscConnected}
               siteUrl={activation.gsc.siteUrl}
             />
+            {/* Search-engine peers of the GSC card; each renders only when its
+                own connection exists. */}
+            {activation.yandex.connected ? (
+              <YandexTrendCard projectId={projectId} />
+            ) : null}
+            {activation.bing.connected ? (
+              <BingTrendCard projectId={projectId} />
+            ) : null}
             {ga4Connected || !activation.ga4.cardDismissedAt ? (
               <Ga4Card projectId={projectId} connected={ga4Connected} />
             ) : null}

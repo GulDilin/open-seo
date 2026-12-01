@@ -1,6 +1,7 @@
 // Metric | Value | Change totals tables shared by the fork's Bing and Yandex
 // webmaster sections. Split out of SearchPerformanceParts.tsx to keep both
 // files under the max-lines cap.
+import { Line, LineChart } from "recharts";
 import {
   Table,
   TableBody,
@@ -10,11 +11,23 @@ import {
   TableRow,
 } from "@/client/components/ui/table";
 import {
+  ChartGrid,
+  ChartXAxis,
+  ChartYAxis,
+} from "@/client/components/ChartAxes";
+import {
+  ChartContainer,
+  ChartTooltip,
+  ChartTooltipContent,
+  type ChartConfig,
+} from "@/client/components/ui/chart";
+import {
   formatCount,
   formatCtr,
   formatPosition,
 } from "@/client/features/search-performance/SearchPerformanceColumns";
 import type { Report } from "@/client/features/search-performance/SearchPerformanceColumns";
+import { formatDayLabel } from "@/client/lib/day-label";
 
 type Delta = { text: string; improved: boolean } | null;
 
@@ -109,4 +122,56 @@ export function positionDelta(
     text: `${change >= 0 ? "+" : ""}${change.toFixed(1)}`,
     improved: change >= 0,
   };
+}
+
+const trendChartConfig = {
+  clicks: { label: "Clicks", color: "var(--chart-1)" },
+  impressions: { label: "Impressions", color: "var(--chart-2)" },
+} satisfies ChartConfig;
+
+/** The impressions/clicks line chart for the Yandex and Bing pages — the GSC
+ *  chart's style with only the two metrics those engines report a series for.
+ *  Points are daily (Yandex) or weekly buckets (Bing). Each line runs on its
+ *  own hidden scale so a small series stays readable beside a large one. */
+export function WebmasterTrendChart({
+  trend,
+}: {
+  trend: Array<{ date: string; impressions: number; clicks: number }>;
+}) {
+  return (
+    <ChartContainer
+      config={trendChartConfig}
+      className="aspect-auto h-56 w-full"
+    >
+      <LineChart data={trend} margin={{ top: 8, right: 8, bottom: 0, left: 8 }}>
+        <ChartGrid />
+        <ChartXAxis dataKey="date" tickFormatter={formatDayLabel} />
+        <ChartYAxis yAxisId="clicks" hide domain={[0, "auto"]} />
+        <ChartYAxis yAxisId="impressions" hide domain={[0, "auto"]} />
+        <ChartTooltip
+          content={
+            <ChartTooltipContent
+              labelFormatter={(label: unknown) =>
+                typeof label === "string" ? formatDayLabel(label) : ""
+              }
+              valueFormatter={(value) => formatCount(Number(value))}
+            />
+          }
+        />
+        {(["clicks", "impressions"] as const).map((key) => (
+          <Line
+            key={key}
+            yAxisId={key}
+            dataKey={key}
+            type="linear"
+            stroke={`var(--color-${key})`}
+            strokeWidth={2}
+            // A lone point needs a dot to be seen at all.
+            dot={trend.length === 1}
+            isAnimationActive={false}
+          />
+        ))}
+      </LineChart>
+    </ChartContainer>
+  );
 }

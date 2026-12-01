@@ -1,5 +1,6 @@
 import type {
   YandexDeviceType,
+  YandexQueryHistoryPoint,
   YandexQueryOrderBy,
   YandexQueryRow,
 } from "@/server/lib/yandexWebmasterClient";
@@ -148,4 +149,58 @@ export function sumYandexPreviousTotals(
     totals: sumYandexQueryTotals(matched),
     matchedQueryCount: matched.length,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Daily trend (search-queries/all/history).
+// ---------------------------------------------------------------------------
+
+export type YandexTrendPoint = {
+  date: string;
+  impressions: number;
+  clicks: number;
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Turn the history endpoint's points into a continuous daily series. Yandex
+ *  clamps the window to the history it has, so the series spans only the days
+ *  it actually reported; days Yandex skipped inside that span become zeros
+ *  (the same fill GSC's buildDailyTrend does). */
+export function buildYandexDailyTrend(
+  points: YandexQueryHistoryPoint[],
+): YandexTrendPoint[] {
+  if (points.length === 0) return [];
+  const byDate = new Map(points.map((point) => [point.date, point]));
+  const trend: YandexTrendPoint[] = [];
+  // The adapter sorts ascending; slice is safe because points.length > 0.
+  const last = points[points.length - 1].date;
+  for (
+    let day = Date.parse(`${points[0].date}T00:00:00Z`);
+    day <= Date.parse(`${last}T00:00:00Z`);
+    day += DAY_MS
+  ) {
+    const date = new Date(day).toISOString().slice(0, 10);
+    const point = byDate.get(date);
+    trend.push({
+      date,
+      impressions: point?.impressions ?? 0,
+      clicks: point?.clicks ?? 0,
+    });
+  }
+  return trend;
+}
+
+export type YandexTrendTotals = { clicks: number; impressions: number };
+
+export function sumYandexTrendTotals(
+  trend: YandexTrendPoint[],
+): YandexTrendTotals {
+  let clicks = 0;
+  let impressions = 0;
+  for (const day of trend) {
+    clicks += day.clicks;
+    impressions += day.impressions;
+  }
+  return { clicks, impressions };
 }

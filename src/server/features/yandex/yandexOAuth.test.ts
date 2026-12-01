@@ -63,7 +63,7 @@ beforeAll(async () => {
   // real migrations (SQLite matches an ON CONFLICT target to a partial index
   // by its predicate, so the text must be identical).
   await client.executeMultiple(
-    migrationStatements("drizzle/sqlite/0078_known_swarm.sql", () => true),
+    migrationStatements("drizzle/sqlite/0063_known_swarm.sql", () => true),
   );
   // One-time dynamic import: the module must bind to the mocked @/db above.
   oauth = await import("./yandexOAuth");

@@ -47,7 +47,7 @@ beforeEach(() => {
     INSERT INTO projects VALUES ('p1'), ('p2');
   `);
   state.database.exec(
-    readFileSync("drizzle/sqlite/0082_wakeful_eddie_brock.sql", "utf8"),
+    readFileSync("drizzle/sqlite/0067_wakeful_eddie_brock.sql", "utf8"),
   );
 });
 

@@ -205,7 +205,7 @@ beforeEach(() => {
     INSERT INTO projects VALUES ('p1');
   `);
   state.database.exec(
-    readFileSync("drizzle/sqlite/0081_mighty_marvel_boy.sql", "utf8"),
+    readFileSync("drizzle/sqlite/0066_mighty_marvel_boy.sql", "utf8"),
   );
   state.gscConnection = null;
   state.yandexConnection = null;

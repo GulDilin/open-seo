@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { YandexQueryRow } from "@/server/lib/yandexWebmasterClient";
 import {
+  buildYandexDailyTrend,
   sumYandexPreviousTotals,
   sumYandexQueryTotals,
 } from "@/server/features/yandex/yandexSearchQueries";
@@ -81,5 +82,25 @@ describe("sumYandexPreviousTotals", () => {
     );
     expect(matchedQueryCount).toBe(1);
     expect(totals.clicks).toBe(4);
+  });
+});
+
+describe("buildYandexDailyTrend", () => {
+  it("fills days Yandex skipped inside the reported span with zeros", () => {
+    expect(
+      buildYandexDailyTrend([
+        { date: "2026-03-01", impressions: 100, clicks: 10 },
+        { date: "2026-03-04", impressions: null, clicks: 5 },
+      ]),
+    ).toEqual([
+      { date: "2026-03-01", impressions: 100, clicks: 10 },
+      { date: "2026-03-02", impressions: 0, clicks: 0 },
+      { date: "2026-03-03", impressions: 0, clicks: 0 },
+      { date: "2026-03-04", impressions: 0, clicks: 5 },
+    ]);
+  });
+
+  it("returns an empty series when Yandex reported no history", () => {
+    expect(buildYandexDailyTrend([])).toEqual([]);
   });
 });

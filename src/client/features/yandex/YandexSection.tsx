@@ -22,8 +22,12 @@ import {
   percentDelta,
   positionDelta,
   TotalsTable,
+  WebmasterTrendChart,
 } from "@/client/features/search-performance/WebmasterTotalsTables";
-import { getYandexSearchPerformance } from "@/serverFunctions/yandexWebmaster";
+import {
+  getYandexSearchPerformance,
+  getYandexSearchTrend,
+} from "@/serverFunctions/yandexWebmaster";
 import {
   YANDEX_DATE_RANGES,
   YANDEX_DEVICE_TYPES,
@@ -80,6 +84,16 @@ export function YandexSection({ projectId }: { projectId: string }) {
     queryFn: () =>
       getYandexSearchPerformance({
         data: { projectId, dateRange: range, deviceType: device, orderBy },
+      }),
+    placeholderData: keepPreviousData,
+  });
+  // The daily site-wide series is a separate history endpoint, so it loads on
+  // its own query and survives independently of the popular-queries rows.
+  const trendQuery = useQuery({
+    queryKey: ["yandexSearchTrend", projectId, range, device],
+    queryFn: () =>
+      getYandexSearchTrend({
+        data: { projectId, dateRange: range, deviceType: device },
       }),
     placeholderData: keepPreviousData,
   });
@@ -205,6 +219,19 @@ export function YandexSection({ projectId }: { projectId: string }) {
               {data.changeError}
             </p>
           ) : null}
+        </div>
+      ) : null}
+
+      {trendQuery.data?.connected && trendQuery.data.trend.length > 0 ? (
+        <div className="space-y-1">
+          <WebmasterTrendChart trend={trendQuery.data.trend} />
+          <p className="text-xs text-muted-foreground">
+            Site-wide daily impressions and clicks for{" "}
+            {trendQuery.data.reportedDateFrom} to{" "}
+            {trendQuery.data.reportedDateTo} — from Yandex&rsquo;s query
+            history, which covers every query (the card totals above cover only
+            the loaded top).
+          </p>
         </div>
       ) : null}
 

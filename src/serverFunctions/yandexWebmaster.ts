@@ -44,6 +44,18 @@ const performanceSchema = projectScopedSchema.extend({
   orderBy: z.enum(YANDEX_QUERY_ORDERS).optional(),
   deviceType: z.enum(YANDEX_DEVICE_TYPES).optional(),
 });
+const trendSchema = projectScopedSchema.extend({
+  dateRange: z.enum(YANDEX_DATE_RANGES).optional(),
+  startDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  endDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  deviceType: z.enum(YANDEX_DEVICE_TYPES).optional(),
+});
 
 export const getYandexConnection = createServerFn({ method: "POST" })
   .middleware(requireProjectContext)
@@ -157,6 +169,40 @@ export const getYandexSearchPerformance = createServerFn({ method: "POST" })
         const unavailableReason =
           error instanceof Error ? error.message : String(error);
         console.warn("yandex.search_performance_unavailable", {
+          projectId: context.projectId,
+          reason: unavailableReason,
+        });
+        return { connected: false as const, unavailableReason };
+      }
+      throw error;
+    }
+  });
+
+/** The Yandex daily impressions/clicks series for the page chart and the
+ *  dashboard card. Same connection handling as the performance payload. */
+export const getYandexSearchTrend = createServerFn({ method: "POST" })
+  .middleware(requireProjectContext)
+  .validator(trendSchema)
+  .handler(async ({ data, context }) => {
+    try {
+      return {
+        connected: true as const,
+        ...(await YandexWebmasterService.getSearchTrend({
+          projectId: context.projectId,
+          dateRange: data.dateRange,
+          startDate: data.startDate,
+          endDate: data.endDate,
+          deviceType: data.deviceType,
+        })),
+      };
+    } catch (error) {
+      if (error instanceof YandexWebmasterNotConnectedError) {
+        return { connected: false as const, unavailableReason: null };
+      }
+      if (isExpectedGrantFailure(error)) {
+        const unavailableReason =
+          error instanceof Error ? error.message : String(error);
+        console.warn("yandex.search_trend_unavailable", {
           projectId: context.projectId,
           reason: unavailableReason,
         });

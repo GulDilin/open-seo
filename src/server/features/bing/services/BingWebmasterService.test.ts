@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- every Bing service read is tested through one schema fixture against real SQLite; the suites share it and cannot shrink below it */
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { drizzle } from "drizzle-orm/sqlite-proxy";
@@ -157,10 +158,10 @@ beforeEach(() => {
     INSERT INTO projects VALUES ('p1'), ('p2');
   `);
   state.database.exec(
-    readFileSync("drizzle/sqlite/0080_lethal_miss_america.sql", "utf8"),
+    readFileSync("drizzle/sqlite/0065_lethal_miss_america.sql", "utf8"),
   );
   state.database.exec(
-    readFileSync("drizzle/sqlite/0082_wakeful_eddie_brock.sql", "utf8"),
+    readFileSync("drizzle/sqlite/0067_wakeful_eddie_brock.sql", "utf8"),
   );
   state.getUserSites.mockResolvedValue([
     { siteUrl: SITE_P1, verified: true },
@@ -234,6 +235,28 @@ describe("BingWebmasterService.getSearchPerformance", () => {
       BingWebmasterService.getSearchPerformance({ projectId: "p1" }),
     ).rejects.toThrow("Bing Webmaster is not connected for this project");
     expect(state.getQueryStats).not.toHaveBeenCalled();
+  });
+});
+
+describe("BingWebmasterService.getSearchTrend", () => {
+  it("sums the weekly buckets per date into a site-level series with totals", async () => {
+    await connect("p1");
+    const result = await BingWebmasterService.getSearchTrend({
+      projectId: "p1",
+      startDate: "2026-03-01",
+      endDate: "2026-03-20",
+    });
+
+    // One point per weekly bucket date inside the window: the 2026-03-14
+    // bucket sums alpha and beta; the 2026-02-14 bucket only feeds prevTotals.
+    expect(result.trend).toEqual([
+      { date: "2026-03-07", impressions: 100, clicks: 10 },
+      { date: "2026-03-14", impressions: 50, clicks: 2 },
+    ]);
+    expect(result.totals).toEqual({ clicks: 12, impressions: 150 });
+    expect(result.prevTotals).toEqual({ clicks: 5, impressions: 50 });
+    expect(result.interval).toBe("weekly");
+    expect(state.getQueryStats).toHaveBeenCalledTimes(1);
   });
 });
 

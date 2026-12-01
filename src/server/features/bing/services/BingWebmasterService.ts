@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- one service per vendor: the connection lifecycle and all three GetQueryStats/GetLinkCounts reads share the key decryption and connection plumbing; splitting the reads would duplicate it */
 import { AppError } from "@/server/lib/errors";
 import { createBingWebmasterClient } from "@/server/lib/bingWebmasterClient";
 import {
@@ -11,14 +12,18 @@ import { BingConnectionRepository } from "@/server/features/bing/repositories/Bi
 import { previousPeriod } from "@/server/features/gsc/searchPerformanceReport";
 import {
   aggregateBingQueryStats,
+  buildBingWeeklyTrend,
   orderBingQueryRows,
   resolveBingDateWindow,
   sumBingPreviousTotals,
   sumBingQueryTotals,
+  sumBingTrendTotals,
   type BingDateRange,
   type BingQueryOrder,
   type BingQueryRow,
   type BingQueryTotals,
+  type BingTrendPoint,
+  type BingTrendTotals,
 } from "@/server/features/bing/bingSearchQueries";
 import type {
   BingLinkCounts,
@@ -213,6 +218,62 @@ async function getSearchPerformance(input: {
     rows: ordered,
     totals: sumBingQueryTotals(ordered),
     change,
+  };
+}
+
+type BingSearchTrendResult = {
+  siteUrl: string;
+  interval: "weekly";
+  // The window the series was filtered to.
+  dateFrom: string;
+  dateTo: string;
+  // First and last weekly bucket Bing reported — may extend beyond the window.
+  reportedDateFrom: string | null;
+  reportedDateTo: string | null;
+  trend: BingTrendPoint[];
+  totals: BingTrendTotals;
+  // Previous same-length window, computed from the buckets Bing already
+  // returned (no extra API call); null when it has none.
+  prevTotals: BingTrendTotals | null;
+};
+
+/** The site-level weekly impressions/clicks series for the trend chart on the
+ *  Bing page and the dashboard card. Bing only dates its buckets by week, so
+ *  no daily series exists. */
+async function getSearchTrend(input: {
+  projectId: string;
+  dateRange?: BingDateRange;
+  startDate?: string;
+  endDate?: string;
+}): Promise<BingSearchTrendResult> {
+  const connection = await BingConnectionRepository.getByProjectId(
+    input.projectId,
+  );
+  if (!connection) {
+    throw new BingWebmasterNotConnectedError(input.projectId);
+  }
+  const { dateFrom, dateTo } = resolveBingDateWindow(input);
+  const client = await openClient(connection);
+  const stats = await client.getQueryStats(connection.siteUrl);
+
+  const trend = buildBingWeeklyTrend(stats.rows, dateFrom, dateTo);
+  const prevWindow = previousPeriod(dateFrom, dateTo);
+  const prevTrend = buildBingWeeklyTrend(
+    stats.rows,
+    prevWindow.startDate,
+    prevWindow.endDate,
+  );
+
+  return {
+    siteUrl: connection.siteUrl,
+    interval: "weekly" as const,
+    dateFrom,
+    dateTo,
+    reportedDateFrom: stats.reportedDateFrom,
+    reportedDateTo: stats.reportedDateTo,
+    trend,
+    totals: sumBingTrendTotals(trend),
+    prevTotals: prevTrend.length > 0 ? sumBingTrendTotals(prevTrend) : null,
   };
 }
 
@@ -478,5 +539,6 @@ export const BingWebmasterService = {
   setSite,
   disconnect,
   getSearchPerformance,
+  getSearchTrend,
   getLinks,
 };
