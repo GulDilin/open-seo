@@ -37,6 +37,7 @@ import { ConfirmDialog } from "@/client/components/ConfirmDialog";
 import { EmptyState } from "@/client/components/EmptyState";
 import { GetCreditsButton } from "@/client/features/billing/InsufficientCreditsError";
 import { useCreditBalance } from "@/client/features/billing/useCreditBalance";
+import { Badge } from "@/client/components/ui/badge";
 import { Button } from "@/client/components/ui/button";
 import {
   Card,
@@ -295,9 +296,15 @@ function DomainRow({
         aria-label={`Open ${summary.domain}`}
       />
       <div className="min-w-0 flex-1 pointer-events-none">
-        <p className="font-medium truncate">{summary.domain}</p>
+        {/* The badge sits beside the domain: the same domain can have a row
+            per engine, and the engine is what tells them apart. */}
+        <p className="flex items-center gap-1.5 font-medium">
+          <span className="truncate">{summary.domain}</span>
+          <Badge variant="outline" size="sm">
+            {SEARCH_ENGINE_LABELS[summary.searchEngine]}
+          </Badge>
+        </p>
         <p className="text-xs text-muted-foreground">
-          {SEARCH_ENGINE_LABELS[summary.searchEngine]} &middot;{" "}
           {summary.locationName
             ? formatLocationLabel(summary.locationName, 2)
             : (LOCATIONS[summary.locationCode] ?? "US")}{" "}

@@ -13,10 +13,7 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { SortingState } from "@tanstack/react-table";
 import { removeTrackingKeywords } from "@/serverFunctions/rank-tracking";
-import type {
-  RankTrackingRow,
-  RankTrackingConfig,
-} from "@/types/schemas/rank-tracking";
+import type { RankTrackingRow } from "@/types/schemas/rank-tracking";
 import {
   PINNED_COLUMN_ID,
   useRankTrackingColumns,
@@ -42,7 +39,6 @@ export function RankTrackingTable({
   pageResetKey,
   onSortingChange,
   domain,
-  searchEngine,
   configId,
   projectId,
   locationCode,
@@ -61,7 +57,6 @@ export function RankTrackingTable({
   pageResetKey: string;
   onSortingChange: (sorting: SortingState) => void;
   domain: string;
-  searchEngine?: RankTrackingConfig["searchEngine"];
   configId: string;
   projectId: string;
   locationCode: number;
@@ -101,7 +96,6 @@ export function RankTrackingTable({
     showMobile,
     domain,
     actions,
-    searchEngine,
     locationName,
   });
 
