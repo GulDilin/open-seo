@@ -137,6 +137,39 @@ export const getBingSearchPerformance = createServerFn({ method: "POST" })
     }
   });
 
+/** The Bing weekly impressions/clicks series for the page chart and the
+ *  dashboard card. Same connection handling as the performance payload. */
+export const getBingSearchTrend = createServerFn({ method: "POST" })
+  .middleware(requireProjectContext)
+  .validator(performanceSchema)
+  .handler(async ({ data, context }) => {
+    try {
+      return {
+        connected: true as const,
+        ...(await BingWebmasterService.getSearchTrend({
+          projectId: context.projectId,
+          dateRange: data.dateRange,
+          startDate: data.startDate,
+          endDate: data.endDate,
+        })),
+      };
+    } catch (error) {
+      if (error instanceof BingWebmasterNotConnectedError) {
+        return { connected: false as const, unavailableReason: null };
+      }
+      if (isExpectedAuthFailure(error)) {
+        const unavailableReason =
+          error instanceof Error ? error.message : String(error);
+        console.warn("bing.search_trend_unavailable", {
+          projectId: context.projectId,
+          reason: unavailableReason,
+        });
+        return { connected: false as const, unavailableReason };
+      }
+      throw error;
+    }
+  });
+
 /** The Bing links page payload. Collect failures degrade inside the service —
  *  this only never-throw-wraps the unexpected. */
 export const getBingLinks = createServerFn({ method: "POST" })

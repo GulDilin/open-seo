@@ -169,3 +169,50 @@ export function orderBingQueryRows(
   // Remeda's sort copies, so the caller's array is left as fetched.
   return sort(rows, (a, b) => key(b) - key(a));
 }
+
+// ---------------------------------------------------------------------------
+// Weekly trend — GetQueryStats dates its buckets, so the site-level series is
+// weekly even when the requested window is not.
+// ---------------------------------------------------------------------------
+
+export type BingTrendPoint = {
+  date: string;
+  impressions: number;
+  clicks: number;
+};
+
+/** One point per weekly bucket date, impressions and clicks summed across
+ *  queries. GetQueryStats takes no date parameters, so the window filter
+ *  happens here — a bucket at the window edge still includes days outside
+ *  it, exactly like the per-query rollup. */
+export function buildBingWeeklyTrend(
+  rows: BingQueryStatsRow[],
+  dateFrom: string,
+  dateTo: string,
+): BingTrendPoint[] {
+  const byDate = new Map<string, { impressions: number; clicks: number }>();
+  for (const row of rows) {
+    if (row.date < dateFrom || row.date > dateTo) continue;
+    const bucket = byDate.get(row.date) ?? { impressions: 0, clicks: 0 };
+    bucket.impressions += row.impressions ?? 0;
+    bucket.clicks += row.clicks ?? 0;
+    byDate.set(row.date, bucket);
+  }
+  return sort(Array.from(byDate.entries()), ([a], [b]) => (a < b ? -1 : 1)).map(
+    ([date, totals]) => ({ date, ...totals }),
+  );
+}
+
+export type BingTrendTotals = { clicks: number; impressions: number };
+
+export function sumBingTrendTotals(
+  trend: BingTrendPoint[],
+): BingTrendTotals {
+  let clicks = 0;
+  let impressions = 0;
+  for (const week of trend) {
+    clicks += week.clicks;
+    impressions += week.impressions;
+  }
+  return { clicks, impressions };
+}
