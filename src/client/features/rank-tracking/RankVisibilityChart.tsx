@@ -46,6 +46,9 @@ export function RankVisibilityChart({
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const toggleBucket = (key: string) =>
     setHidden((prev) => {
+      // Keep one series on, or the chart would be empty (same guard as
+      // SearchPerformanceChart).
+      if (!prev.has(key) && prev.size === BUCKETS.length - 1) return prev;
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
