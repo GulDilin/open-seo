@@ -22,8 +22,12 @@ import {
   percentDelta,
   positionDelta,
   TotalsTable,
+  WebmasterTrendChart,
 } from "@/client/features/search-performance/WebmasterTotalsTables";
-import { getBingSearchPerformance } from "@/serverFunctions/bingWebmaster";
+import {
+  getBingSearchPerformance,
+  getBingSearchTrend,
+} from "@/serverFunctions/bingWebmaster";
 import {
   BING_DATE_RANGES,
   BING_QUERY_ORDERS,
@@ -77,6 +81,14 @@ export function BingSection({ projectId }: { projectId: string }) {
       getBingSearchPerformance({
         data: { projectId, dateRange: range, orderBy },
       }),
+    placeholderData: keepPreviousData,
+  });
+  // The weekly site-level series aggregates the same GetQueryStats buckets as
+  // the rows, loaded separately so the chart renders even without the table.
+  const trendQuery = useQuery({
+    queryKey: ["bingSearchTrend", projectId, range],
+    queryFn: () =>
+      getBingSearchTrend({ data: { projectId, dateRange: range } }),
     placeholderData: keepPreviousData,
   });
   const data = query.data;
@@ -155,6 +167,17 @@ export function BingSection({ projectId }: { projectId: string }) {
             {data.change
               ? `Change compares the same queries with ${data.change.dateFrom} to ${data.change.dateTo} (${data.change.matchedQueryCount} of ${data.rows.length} matched).`
               : null}
+          </p>
+        </div>
+      ) : null}
+
+      {trendQuery.data?.connected && trendQuery.data.trend.length > 0 ? (
+        <div className="space-y-1">
+          <WebmasterTrendChart trend={trendQuery.data.trend} />
+          <p className="text-xs text-muted-foreground">
+            Site-wide impressions and clicks per weekly bucket — each point is
+            one of Bing&rsquo;s weeks, which may include days outside the
+            selected window&rsquo;s edges.
           </p>
         </div>
       ) : null}
