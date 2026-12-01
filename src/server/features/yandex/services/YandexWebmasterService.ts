@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- one service per vendor: the connection lifecycle and both search-report reads (popular queries, history trend) share the connection plumbing; splitting the reads would duplicate it */
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { account } from "@/db/schema";
@@ -13,9 +14,11 @@ import { YANDEX_WEBMASTER_PROVIDER_ID } from "@/shared/yandex-webmaster";
 import { YandexConnectionRepository } from "@/server/features/yandex/repositories/YandexConnectionRepository";
 import { previousPeriod } from "@/server/features/gsc/searchPerformanceReport";
 import {
+  buildYandexDailyTrend,
   resolveYandexDateWindow,
   sumYandexPreviousTotals,
   sumYandexQueryTotals,
+  sumYandexTrendTotals,
   toWireDeviceType,
   toWireOrderBy,
   YANDEX_DEFAULT_ROWS,
@@ -25,6 +28,8 @@ import {
   type YandexDeviceTypeOption,
   type YandexQueryOrder,
   type YandexQueryTotals,
+  type YandexTrendPoint,
+  type YandexTrendTotals,
 } from "@/server/features/yandex/yandexSearchQueries";
 import type {
   YandexDeviceType,
@@ -204,6 +209,24 @@ type YandexSearchPerformanceResult = {
   indexingStatus: string | null;
 };
 
+type YandexSearchTrendResult = {
+  hostUrl: string;
+  deviceType: YandexDeviceTypeOption;
+  interval: "daily";
+  // The span the series actually covers — Yandex clamps the requested window
+  // to the history it has (and finalizes ~4 days late).
+  reportedDateFrom: string;
+  reportedDateTo: string;
+  trend: YandexTrendPoint[];
+  // Site-wide sums over the series — unlike the popular-query totals, the
+  // history endpoint covers every query, not just the loaded top.
+  totals: YandexTrendTotals;
+  // Same-length window before the reported one; null when Yandex returned
+  // nothing for it (prevError says why a fetch failed).
+  prevTotals: YandexTrendTotals | null;
+  prevError: string | null;
+};
+
 /** Fetch up to `wanted` popular-query rows as serial 500-row pages, stopping
  *  on a short page (Yandex has no published rate limits). */
 async function fetchQueryPages(
@@ -351,6 +374,87 @@ async function getSearchPerformance(input: {
   };
 }
 
+/** The site-wide daily impressions/clicks series (search-queries/all/history)
+ *  for the trend chart on the Yandex page and the dashboard card. The previous
+ *  window is best-effort: a failure degrades the change figures, not the
+ *  chart. */
+async function getSearchTrend(input: {
+  projectId: string;
+  dateRange?: YandexDateRange;
+  startDate?: string;
+  endDate?: string;
+  deviceType?: YandexDeviceTypeOption;
+}): Promise<YandexSearchTrendResult> {
+  const connection = await YandexConnectionRepository.getByProjectId(
+    input.projectId,
+  );
+  if (!connection) {
+    throw new YandexWebmasterNotConnectedError(input.projectId);
+  }
+  const deviceType = input.deviceType ?? "all";
+  const { dateFrom, dateTo } = resolveYandexDateWindow(input);
+  const client = createYandexWebmasterClient({
+    userId: connection.connectedByUserId,
+    yandexAccountId: connection.yandexAccountId ?? undefined,
+  });
+  const historyInput = {
+    deviceType: toWireDeviceType(deviceType),
+    dateFrom,
+    dateTo,
+  };
+  const points = await client.getQueryHistory(
+    connection.hostId,
+    historyInput,
+  );
+  const trend = buildYandexDailyTrend(points);
+  if (trend.length === 0) {
+    return {
+      hostUrl: connection.hostUrl,
+      deviceType,
+      interval: "daily" as const,
+      reportedDateFrom: dateFrom,
+      reportedDateTo: dateTo,
+      trend,
+      totals: { clicks: 0, impressions: 0 },
+      prevTotals: null,
+      prevError: null,
+    };
+  }
+
+  // Compare with the same-length window before the REPORTED span, so a site
+  // with clamped history compares like-for-like windows.
+  const window = previousPeriod(
+    trend[0].date,
+    trend[trend.length - 1].date,
+  );
+  let prevTotals: YandexTrendTotals | null = null;
+  let prevError: string | null = null;
+  try {
+    const previousPoints = await client.getQueryHistory(connection.hostId, {
+      ...historyInput,
+      dateFrom: window.startDate,
+      dateTo: window.endDate,
+    });
+    const previousTrend = buildYandexDailyTrend(previousPoints);
+    prevTotals =
+      previousTrend.length > 0 ? sumYandexTrendTotals(previousTrend) : null;
+  } catch (error) {
+    prevError = error instanceof Error ? error.message : String(error);
+  }
+
+  return {
+    hostUrl: connection.hostUrl,
+    deviceType,
+    interval: "daily" as const,
+    reportedDateFrom: trend[0].date,
+    reportedDateTo: trend[trend.length - 1].date,
+    trend,
+    totals: sumYandexTrendTotals(trend),
+    prevTotals,
+    prevError,
+  };
+}
+
 export const YandexWebmasterService = {
   getConnection,
   userHasGrant,
@@ -358,4 +462,5 @@ export const YandexWebmasterService = {
   setSite,
   disconnect,
   getSearchPerformance,
+  getSearchTrend,
 };

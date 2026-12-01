@@ -1,5 +1,6 @@
 /* eslint-disable max-lines -- one wire adapter per vendor: every Yandex Webmaster v4 endpoint normalizes to camelCase here so vendor names live only in this file */
 import { z } from "zod";
+import { sort } from "remeda";
 import { getYandexWebmasterAccessToken } from "@/server/features/yandex/yandexOAuth";
 import {
   YandexWebmasterApiError,
@@ -106,6 +107,20 @@ const errorResponseSchema = z.looseObject({
   error_message: z.string().optional(),
 });
 
+// /search-queries/all/history — the same indicators the popular-queries
+// endpoint totals per query, as a site-wide series with one point per day.
+// An indicator is omitted when Yandex has no value for it.
+const queryHistoryResponseSchema = z.object({
+  indicators: z.looseObject({
+    TOTAL_SHOWS: z
+      .array(z.object({ date: z.string(), value: z.coerce.number().nullish() }))
+      .nullish(),
+    TOTAL_CLICKS: z
+      .array(z.object({ date: z.string(), value: z.coerce.number().nullish() }))
+      .nullish(),
+  }),
+});
+
 // /search-urls/in-search/samples — example pages currently participating in
 // search. `count` is Yandex's total sample pool, which can far exceed what any
 // client paginates through.
@@ -182,6 +197,12 @@ export type YandexPopularQueries = {
   reportedDateFrom: string;
   reportedDateTo: string;
   totalCount: number;
+};
+
+export type YandexQueryHistoryPoint = {
+  date: string;
+  impressions: number | null;
+  clicks: number | null;
 };
 
 type YandexLinksHistoryPoint = {
@@ -439,6 +460,50 @@ export function createYandexWebmasterClient(opts: {
         reportedDateTo: data.date_to.slice(0, 10),
         totalCount: data.count,
       };
+    },
+
+    /** /search-queries/all/history — the site-wide daily impressions/clicks
+     *  series for the window, merged from the two indicator arrays and sorted
+     *  by day. Yandex clamps the window to the history it has; days it skips
+     *  are simply absent. */
+    async getQueryHistory(
+      hostId: string,
+      input: {
+        deviceType: YandexDeviceType;
+        dateFrom: string;
+        dateTo: string;
+      },
+    ): Promise<YandexQueryHistoryPoint[]> {
+      const params = new URLSearchParams({
+        device_type_indicator: input.deviceType,
+        date_from: input.dateFrom,
+        date_to: input.dateTo,
+      });
+      for (const indicator of ["TOTAL_SHOWS", "TOTAL_CLICKS"]) {
+        params.append("query_indicator", indicator);
+      }
+      const data = await request(
+        `${API_BASE}/user/${await resolveUid()}/hosts/${encodeURIComponent(hostId)}/search-queries/all/history?${params}`,
+        (d) => queryHistoryResponseSchema.parse(d),
+      );
+      const byDate = new Map<string, YandexQueryHistoryPoint>();
+      const series = [
+        ["TOTAL_SHOWS", "impressions"],
+        ["TOTAL_CLICKS", "clicks"],
+      ] as const;
+      for (const [indicator, metric] of series) {
+        for (const point of data.indicators[indicator] ?? []) {
+          // Yandex datetimes ("2019-07-18T00:00:00.000+03:00") — only the day
+          // is meaningful, and slicing keeps Yandex's local day.
+          const date = point.date.slice(0, 10);
+          const day = byDate.get(date) ?? { date, impressions: null, clicks: null };
+          day[metric] = point.value ?? null;
+          byDate.set(date, day);
+        }
+      }
+      return sort(Array.from(byDate.values()), (a, b) =>
+        a.date < b.date ? -1 : 1,
+      );
     },
 
     /** /links/external/history — dated total external link counts for the
