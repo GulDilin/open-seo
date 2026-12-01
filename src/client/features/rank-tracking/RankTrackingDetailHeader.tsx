@@ -1,5 +1,6 @@
 import { Monitor, Plus, Settings, Smartphone } from "lucide-react";
 import { SegmentedToggle } from "@/client/components/SegmentedToggle";
+import { Badge } from "@/client/components/ui/badge";
 import { Button } from "@/client/components/ui/button";
 import {
   Select,
@@ -15,6 +16,7 @@ import {
 } from "@/client/components/ui/tooltip";
 import { LOCATIONS } from "@/client/features/keywords/locations";
 import { devicesLabel, scheduleLabel } from "@/shared/rank-tracking";
+import { SEARCH_ENGINE_LABELS } from "@/shared/search-engines";
 import { formatNextCheck } from "./scheduleTime";
 import { formatLocationLabel } from "@/shared/keyword-locations";
 import type { RankTrackingConfig } from "@/types/schemas/rank-tracking";
@@ -57,7 +59,13 @@ export function RankTrackingDetailHeader({
   return (
     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 px-4 pt-4 pb-3">
       <div>
-        <h2 className="text-lg font-semibold">{config.domain}</h2>
+        <div className="flex items-center gap-2">
+          <h2 className="text-lg font-semibold">{config.domain}</h2>
+          {/* One tracker, one engine: named once here, not per keyword row. */}
+          <Badge variant="outline" size="sm">
+            {SEARCH_ENGINE_LABELS[config.searchEngine]}
+          </Badge>
+        </div>
         <p className="text-xs text-muted-foreground">
           {config.locationName
             ? formatLocationLabel(config.locationName, 2)
