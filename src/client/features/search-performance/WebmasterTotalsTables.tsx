@@ -21,12 +21,7 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/client/components/ui/chart";
-import {
-  formatCount,
-  formatCtr,
-  formatPosition,
-} from "@/client/features/search-performance/SearchPerformanceColumns";
-import type { Report } from "@/client/features/search-performance/SearchPerformanceColumns";
+import { formatCount } from "@/client/features/search-performance/SearchPerformanceColumns";
 import { formatDayLabel } from "@/client/lib/day-label";
 
 type Delta = { text: string; improved: boolean } | null;
@@ -66,37 +61,6 @@ export function TotalsTable({
         </TableBody>
       </Table>
     </div>
-  );
-}
-
-export function GscTotalsTable({ report }: { report: Report }) {
-  const { totals, prevTotals, range } = report;
-  return (
-    <TotalsTable
-      deltaTitle={`Compared with ${range.prevStartDate} to ${range.prevEndDate}`}
-      metrics={[
-        {
-          label: "Clicks",
-          value: formatCount(totals.clicks),
-          delta: percentDelta(totals.clicks, prevTotals.clicks),
-        },
-        {
-          label: "Impressions",
-          value: formatCount(totals.impressions),
-          delta: percentDelta(totals.impressions, prevTotals.impressions),
-        },
-        {
-          label: "Click-through rate",
-          value: formatCtr(totals.ctr),
-          delta: percentDelta(totals.ctr, prevTotals.ctr),
-        },
-        {
-          label: "Average position",
-          value: formatPosition(totals.position),
-          delta: positionDelta(totals.position, prevTotals.position),
-        },
-      ]}
-    />
   );
 }
 
