@@ -713,6 +713,160 @@ describe("getProjectSummary", () => {
   });
 });
 
+describe("getProjectVisibilitySnapshot", () => {
+  it("buckets each keyword's latest snapshot into the cumulative depths", async () => {
+    await seedProject("proj_1");
+    await seedConfig({ id: "cfg_a" });
+    await seedKeyword("cfg_a", "kw1");
+    await seedKeyword("cfg_a", "kw2");
+
+    await seedTrendRun({
+      runId: "older",
+      configId: "cfg_a",
+      startedAt: daysAgo(2),
+      snapshots: [{ keywordId: "kw1", position: 1 }],
+    });
+    await seedTrendRun({
+      runId: "newer",
+      configId: "cfg_a",
+      startedAt: daysAgo(1),
+      snapshots: [
+        // kw1 dropped out of the top 3 — its older #1 must not count twice.
+        { keywordId: "kw1", position: 8 },
+        { keywordId: "kw2", position: 3 },
+      ],
+    });
+
+    const snapshot = await RankTrackingRepository.getProjectVisibilitySnapshot({
+      projectId: "proj_1",
+      device: "desktop",
+    });
+
+    expect(snapshot).toEqual({ tracked: 2, top3: 1, top10: 2, top50: 2 });
+  });
+
+  it("reads the state as of the cutoff: later snapshots fall back to earlier ones", async () => {
+    await seedProject("proj_1");
+    await seedConfig({ id: "cfg_a" });
+    await seedKeyword("cfg_a", "kw1");
+    await seedKeyword("cfg_a", "kw2");
+
+    await seedTrendRun({
+      runId: "old",
+      configId: "cfg_a",
+      startedAt: daysAgo(5),
+      snapshots: [{ keywordId: "kw1", position: 2 }],
+    });
+    await seedTrendRun({
+      runId: "new",
+      configId: "cfg_a",
+      startedAt: daysAgo(1),
+      snapshots: [
+        { keywordId: "kw1", position: 40 },
+        // kw2's only snapshot is after the cutoff — no state there yet.
+        { keywordId: "kw2", position: 3 },
+      ],
+    });
+
+    const current = await RankTrackingRepository.getProjectVisibilitySnapshot({
+      projectId: "proj_1",
+      device: "desktop",
+    });
+    expect(current).toEqual({ tracked: 2, top3: 1, top10: 1, top50: 2 });
+
+    // Same shape the server function passes: a full ISO instant.
+    const previous = await RankTrackingRepository.getProjectVisibilitySnapshot({
+      projectId: "proj_1",
+      device: "desktop",
+      asOf: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+    // kw1 counts through its daysAgo(5) snapshot, not its newer 40; kw2
+    // (only checked after the cutoff) drops out entirely.
+    expect(previous).toEqual({ tracked: 1, top3: 1, top10: 1, top50: 1 });
+  });
+
+  it("excludes an archived tracker's keywords", async () => {
+    await seedProject("proj_1");
+    await seedConfig({ id: "cfg_active" });
+    await seedConfig({ id: "cfg_archived", isActive: 0 });
+    await seedKeyword("cfg_active", "kw1");
+    await seedKeyword("cfg_archived", "kw_gone");
+
+    await seedTrendRun({
+      runId: "r_active",
+      configId: "cfg_active",
+      startedAt: daysAgo(1),
+      snapshots: [{ keywordId: "kw1", position: 4 }],
+    });
+    await seedTrendRun({
+      runId: "r_archived",
+      configId: "cfg_archived",
+      startedAt: daysAgo(1),
+      snapshots: [{ keywordId: "kw_gone", position: 1 }],
+    });
+
+    const snapshot = await RankTrackingRepository.getProjectVisibilitySnapshot({
+      projectId: "proj_1",
+      device: "desktop",
+    });
+
+    expect(snapshot).toEqual({ tracked: 1, top3: 0, top10: 1, top50: 1 });
+  });
+
+  it("ignores snapshots of keywords no longer tracked", async () => {
+    await seedProject("proj_1");
+    await seedConfig({ id: "cfg_a" });
+    await seedKeyword("cfg_a", "kw_alive");
+    await seedKeyword("cfg_a", "kw_removed");
+
+    await seedTrendRun({
+      runId: "ghost_run",
+      configId: "cfg_a",
+      startedAt: daysAgo(1),
+      snapshots: [
+        { keywordId: "kw_alive", position: 6 },
+        { keywordId: "kw_removed", position: 1 },
+      ],
+    });
+    // Pre-fix data shape: keyword row deleted, snapshot left behind.
+    await client.execute(
+      "DELETE FROM rank_tracking_keywords WHERE id = 'kw_removed'",
+    );
+
+    const snapshot = await RankTrackingRepository.getProjectVisibilitySnapshot({
+      projectId: "proj_1",
+      device: "desktop",
+    });
+
+    // The ghost's #1 must not reach the top3 bucket.
+    expect(snapshot).toEqual({ tracked: 1, top3: 0, top10: 1, top50: 1 });
+  });
+
+  it("keeps a not-found (null position) keyword tracked but out of every bucket", async () => {
+    await seedProject("proj_1");
+    await seedConfig({ id: "cfg_a" });
+    await seedKeyword("cfg_a", "kw_found");
+    await seedKeyword("cfg_a", "kw_missing");
+
+    await seedTrendRun({
+      runId: "r1",
+      configId: "cfg_a",
+      startedAt: daysAgo(1),
+      snapshots: [
+        { keywordId: "kw_found", position: 5 },
+        { keywordId: "kw_missing", position: null },
+      ],
+    });
+
+    const snapshot = await RankTrackingRepository.getProjectVisibilitySnapshot({
+      projectId: "proj_1",
+      device: "desktop",
+    });
+
+    expect(snapshot).toEqual({ tracked: 2, top3: 0, top10: 1, top50: 1 });
+  });
+});
+
 describe("removeKeywordsFromConfig", () => {
   it("deletes the removed keywords' snapshots with them", async () => {
     await seedProject("proj_1");

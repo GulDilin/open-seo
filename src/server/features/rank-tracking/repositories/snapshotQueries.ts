@@ -10,6 +10,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lt,
   lte,
   max,
   min,
@@ -23,6 +24,7 @@ import {
   rankTrackingKeywords,
 } from "@/db/schema";
 import { toRankTrackingTimestamp } from "@/server/features/rank-tracking/rankTrackingTimestamps";
+import { toCount } from "@/shared/rank-tracking";
 import type { RankTrackingConfig } from "@/types/schemas/rank-tracking";
 
 function completedRunIdsForConfig(configId: string) {
@@ -484,6 +486,105 @@ export async function getProjectSummary(
     .where(inArray(rankTrackingKeywords.configId, scopedConfigIds));
 
   return { ...buckets, keywordsTotal: keywords?.count ?? 0 };
+}
+
+/**
+ * Cumulative "keywords in top" buckets for the dashboard panel: each keyword's
+ * LATEST snapshot under the getProjectSummary scope (active configs, completed
+ * runs, live keywords) classified into position ≤ 3 / ≤ 10 / ≤ 50 — buckets
+ * overlap on purpose, one number per depth instead of disjoint ranges. With
+ * `asOf` only snapshots STRICTLY before the cutoff count, so the same query
+ * returns the state as of that moment — the "previous" side of the panel's
+ * delta. `tracked` counts keywords with a snapshot in scope; a null position
+ * ("not found in the depth") keeps a keyword tracked but in no bucket.
+ */
+export async function getProjectVisibilitySnapshot(input: {
+  projectId: string;
+  device: "desktop" | "mobile";
+  /** ISO instant; the latest snapshot strictly before it is the state shown. */
+  asOf?: string;
+}) {
+  const configScope = and(
+    eq(rankTrackingConfigs.projectId, input.projectId),
+    eq(rankTrackingConfigs.isActive, true),
+  );
+
+  const scopedConfigIds = db
+    .select({ id: rankTrackingConfigs.id })
+    .from(rankTrackingConfigs)
+    .where(configScope);
+
+  // Snapshots outlive their keyword (no FK, cleanup is best-effort), so
+  // scope through the live keyword rows — a removed keyword's last position
+  // must not surface as a ghost in the current state.
+  const scopedKeywordIds = db
+    .select({ id: rankTrackingKeywords.id })
+    .from(rankTrackingKeywords)
+    .where(inArray(rankTrackingKeywords.configId, scopedConfigIds));
+
+  const scopedRunIds = db
+    .select({ id: rankCheckRuns.id })
+    .from(rankCheckRuns)
+    .where(
+      and(
+        eq(rankCheckRuns.status, "completed"),
+        inArray(rankCheckRuns.configId, scopedConfigIds),
+      ),
+    );
+
+  // checkedAt is stored as text; compare in the written format the way
+  // getKeywordHistory's cutoff does — a raw ISO string keeps its "T"/"Z",
+  // which SQLite and Postgres text sort differently from the stored rows.
+  const snapshotScope = and(
+    inArray(rankSnapshots.runId, scopedRunIds),
+    inArray(rankSnapshots.trackingKeywordId, scopedKeywordIds),
+    eq(rankSnapshots.device, input.device),
+    input.asOf
+      ? lt(
+          rankSnapshots.checkedAt,
+          toRankTrackingTimestamp(new Date(input.asOf)),
+        )
+      : undefined,
+  );
+
+  // Latest-per-keyword via GROUP BY + self-join, the getProjectSummary
+  // idiom; the device is fixed in WHERE, so keywordId alone groups.
+  const latestPerKeyword = db
+    .select({
+      trackingKeywordId: rankSnapshots.trackingKeywordId,
+      targetCheckedAt: max(rankSnapshots.checkedAt).as("target_checked_at"),
+    })
+    .from(rankSnapshots)
+    .where(snapshotScope)
+    .groupBy(rankSnapshots.trackingKeywordId)
+    .as("latest_per_keyword");
+
+  const [buckets] = await db
+    .select({
+      tracked: count(),
+      top3: sql<number>`sum(case when ${rankSnapshots.position} <= 3 then 1 else 0 end)`,
+      top10: sql<number>`sum(case when ${rankSnapshots.position} <= 10 then 1 else 0 end)`,
+      top50: sql<number>`sum(case when ${rankSnapshots.position} <= 50 then 1 else 0 end)`,
+    })
+    .from(rankSnapshots)
+    .innerJoin(
+      latestPerKeyword,
+      and(
+        eq(rankSnapshots.trackingKeywordId, latestPerKeyword.trackingKeywordId),
+        eq(rankSnapshots.checkedAt, latestPerKeyword.targetCheckedAt),
+      ),
+    )
+    .where(snapshotScope);
+
+  // One aggregate row always comes back: tracked 0 and SQL-null sums when no
+  // keyword has an in-scope snapshot yet; toCount normalizes those and the
+  // string aggregates some drivers return.
+  return {
+    tracked: toCount(buckets?.tracked),
+    top3: toCount(buckets?.top3),
+    top10: toCount(buckets?.top10),
+    top50: toCount(buckets?.top50),
+  };
 }
 
 export async function getSnapshotsBeforeDate(
