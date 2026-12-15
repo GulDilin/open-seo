@@ -19,13 +19,21 @@ function changeClass(change: number | null): string {
     : "text-red-700 dark:text-destructive";
 }
 
-function changeLabel(change: number | null): string {
+type MetricChangeFormat = "percent" | "count";
+
+function changeLabel(
+  change: number | null,
+  format: MetricChangeFormat,
+): string {
   if (change === null) return "—";
-  return `${change > 0 ? "+" : ""}${change}%`;
+  const sign = change > 0 ? "+" : "";
+  return format === "count" ? `${sign}${change}` : `${sign}${change}%`;
 }
 
 /** Headline numbers with a quiet label above and the change below. A dot ties a
- *  metric to its line in the chart beneath it. */
+ *  metric to its line in the chart beneath it. `changeFormat` picks how the
+ *  change reads: a percent by default, or a keyword count ("+10") for metrics
+ *  whose buckets are counts themselves. */
 export function MetricRow({
   metrics,
 }: {
@@ -33,6 +41,7 @@ export function MetricRow({
     label: string;
     value: string;
     change: number | null;
+    changeFormat?: MetricChangeFormat;
     dotClass?: string;
   }[];
 }) {
@@ -55,7 +64,7 @@ export function MetricRow({
           <dd
             className={cn("text-xs tabular-nums", changeClass(metric.change))}
           >
-            {changeLabel(metric.change)}
+            {changeLabel(metric.change, metric.changeFormat ?? "percent")}
           </dd>
         </div>
       ))}

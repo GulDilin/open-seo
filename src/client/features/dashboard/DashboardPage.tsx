@@ -27,6 +27,7 @@ import {
   GscCard,
 } from "@/client/features/dashboard/DashboardCards";
 import { DashboardDomainRatingCard } from "./DashboardDomainRatingCard";
+import { DashboardRankVisibility } from "./DashboardRankVisibility";
 import { BingTrendCard, YandexTrendCard } from "./WebmasterTrendCards";
 import { Ga4Card } from "@/client/features/dashboard/Ga4Card";
 import { WorkspaceMergeBanner } from "@/client/features/dashboard/WorkspaceMergeBanner";
@@ -199,6 +200,9 @@ export function DashboardPage({
               connected={gscConnected}
               siteUrl={activation.gsc.siteUrl}
             />
+            {/* The project's own rank tracking: first-party data, so the card
+                always renders and degrades itself. */}
+            <DashboardRankVisibility projectId={projectId} />
             {/* Search-engine peers of the GSC card; each renders only when its
                 own connection exists. */}
             {activation.yandex.connected ? (
