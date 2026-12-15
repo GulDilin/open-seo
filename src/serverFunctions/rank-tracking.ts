@@ -1,6 +1,7 @@
 /* eslint-disable max-lines -- every rank-tracking server function in one module: config CRUD, keyword ops, and the trend/summary/matrix reads share the project-context middleware and error mapping */
 import { createServerFn } from "@tanstack/react-start";
 import { waitUntil } from "cloudflare:workers";
+import { z } from "zod";
 import { RankTrackingRepository } from "@/server/features/rank-tracking/repositories/RankTrackingRepository";
 import { RankTrackingService } from "@/server/features/rank-tracking/services/RankTrackingService";
 import { RankTrackingKeywordService } from "@/server/features/rank-tracking/services/RankTrackingKeywordService";
@@ -465,6 +466,39 @@ export const getRankProjectSummary = createServerFn({ method: "POST" })
           : undefined,
     });
     return toSummaryPoint(row);
+  });
+
+const getRankVisibilitySnapshotSchema = z.object({
+  projectId: z.string().uuid(),
+  sinceDays: z.number().int().positive().max(365).default(7),
+});
+
+/** The dashboard's "keywords in top" panel: the current cumulative buckets
+ *  plus the state `sinceDays` ago for the delta. The device is fixed to
+ *  desktop — the primary device of the dashboard's summary; the engine/
+ *  device/market switches belong to the rank-tracking page, not this panel. */
+export const getRankVisibilitySnapshot = createServerFn({ method: "POST" })
+  .middleware(requireProjectContext)
+  .validator(getRankVisibilitySnapshotSchema)
+  .handler(async ({ data, context }) => {
+    const [current, previous] = await Promise.all([
+      RankTrackingRepository.getProjectVisibilitySnapshot({
+        projectId: context.projectId,
+        device: "desktop",
+      }),
+      RankTrackingRepository.getProjectVisibilitySnapshot({
+        projectId: context.projectId,
+        device: "desktop",
+        // The state as of the cutoff: only snapshots strictly before it count.
+        asOf: new Date(Date.now() - data.sinceDays * 86_400_000).toISOString(),
+      }),
+    ]);
+    return {
+      sinceDays: data.sinceDays,
+      current,
+      // Nothing was checked at the cutoff yet — the UI renders a dash.
+      previous: previous.tracked === 0 ? null : previous,
+    };
   });
 
 /** The domain overview's per-engine tracker summary: visibility tiles, trend,
