@@ -4,6 +4,7 @@ import { hasSearchOperator } from "@/shared/rank-tracking";
 import { GscService } from "@/server/features/gsc/services/GscService";
 import { GSC_MAX_ROW_LIMIT } from "@/server/features/gsc/searchAnalytics";
 import { YandexWebmasterService } from "@/server/features/yandex/services/YandexWebmasterService";
+import { YANDEX_MAX_ROWS } from "@/server/features/yandex/yandexSearchQueries";
 import { RankTrackingRepository } from "@/server/features/rank-tracking/repositories/RankTrackingRepository";
 
 type PanelKeywordSource = "gsc" | "yandex_webmaster";
@@ -62,9 +63,16 @@ async function fetchYandexQueries(
     projectId,
     dateRange: "last_28_days",
     orderBy: "impressions",
-    // Only the query rows matter here; the previous-window comparison doubles
-    // the popular-queries pages per sync for cards the pool never shows.
+    // Pull the max the API serves in one read (the Yandex page itself reports
+    // 1,000 rows) so subtracting already-tracked keywords still leaves enough
+    // candidates to fill the import cap (300) — the same rationale as the GSC
+    // full-page fetch below.
+    limit: YANDEX_MAX_ROWS,
+    // Only the query rows matter here; the previous-window comparison and the
+    // site-summary reads double the serial round-trips per sync for cards the
+    // pool never shows.
     includeChange: false,
+    includeSummary: false,
   });
   return result.rows.map((row) => ({
     query: row.query,

@@ -13,6 +13,7 @@ type DueConfigRow = {
   serpDepth: number;
   scheduleInterval: "daily" | "weekly" | "monthly" | "manual";
   nextCheckAt: string | null;
+  autoKeywordImport: boolean;
   organizationId: string;
 };
 
@@ -94,6 +95,7 @@ function dueConfig(overrides: Partial<DueConfigRow> = {}): DueConfigRow {
     serpDepth: 20,
     scheduleInterval: "daily" as const,
     nextCheckAt: "2026-01-01T00:00:00.000Z",
+    autoKeywordImport: false,
     organizationId: "org_1",
     ...overrides,
   };
@@ -422,5 +424,44 @@ describe("runScheduledRankChecks", () => {
 
     expect(mocks.customerHasPaidPlan).not.toHaveBeenCalled();
     expect(mocks.beginRankCheckRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands an auto-import that outlives the tick deadline to waitUntil instead of dropping it", async () => {
+    mocks.getDueConfigsWithOrganization.mockResolvedValue([
+      dueConfig({ autoKeywordImport: true }),
+    ]);
+    // Still pending when the 30s race deadline fires: the race gives up on
+    // it, but its panel data is already fetched — waitUntil must keep the
+    // sync alive so its keywords land in the DB instead of dying with the
+    // cron invocation.
+    mocks.syncAutoImportedKeywords.mockReturnValue(new Promise(() => {}));
+    const waitUntil = vi.fn<(promise: Promise<unknown>) => void>();
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    vi.useFakeTimers();
+    try {
+      const tick = runScheduledRankChecks(testEnv, { waitUntil });
+      await vi.advanceTimersByTimeAsync(30_000);
+      await tick;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(waitUntil).toHaveBeenCalledTimes(1);
+    // The tick proceeded without the import: the check started with the
+    // pre-import keyword count, and the summary records zero imported.
+    expect(mocks.beginRankCheckRun).toHaveBeenCalledTimes(1);
+    expect(logSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ autoImported: 0, started: 1 }),
+    );
+  });
+
+  it("registers nothing with waitUntil when no auto-import config is due", async () => {
+    const waitUntil = vi.fn<(promise: Promise<unknown>) => void>();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+
+    await runScheduledRankChecks(testEnv, { waitUntil });
+
+    expect(waitUntil).not.toHaveBeenCalled();
   });
 });

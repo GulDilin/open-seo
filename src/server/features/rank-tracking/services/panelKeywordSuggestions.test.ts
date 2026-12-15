@@ -3,7 +3,10 @@ import { PanelKeywordSuggestions } from "./panelKeywordSuggestions";
 import { GscService } from "@/server/features/gsc/services/GscService";
 import { GSC_MAX_ROW_LIMIT } from "@/server/features/gsc/searchAnalytics";
 import { YandexWebmasterService } from "@/server/features/yandex/services/YandexWebmasterService";
-import { sumYandexQueryTotals } from "@/server/features/yandex/yandexSearchQueries";
+import {
+  sumYandexQueryTotals,
+  YANDEX_MAX_ROWS,
+} from "@/server/features/yandex/yandexSearchQueries";
 import { RankTrackingRepository } from "@/server/features/rank-tracking/repositories/RankTrackingRepository";
 
 vi.mock("@/server/features/gsc/services/GscService", () => ({
@@ -152,8 +155,12 @@ it("merges both panels, drops already-tracked keywords, and sorts by impressions
       projectId: "p1",
       dateRange: "last_28_days",
       orderBy: "impressions",
-      // The pool shows no comparison cards, so it must not pay for them.
+      // The pool shows no comparison cards or summary tiles, so it must not
+      // pay for them.
       includeChange: false,
+      includeSummary: false,
+      // The full page the API serves, so the import cap survives subtraction.
+      limit: YANDEX_MAX_ROWS,
     }),
   );
 });

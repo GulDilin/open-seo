@@ -53,13 +53,21 @@ const ALREADY_RUNNING_IDS_CAP = 20;
 
 // Auto-import reads up to two panels per (projectId, domain) key — external
 // HTTP with no deadline of its own, so it races a hard cap: a hung panel must
-// not eat the tick (overflow keys simply sync on a later tick).
+// not eat the tick (overflow keys simply sync on a later tick). The race
+// loser is handed to the cron context's waitUntil: its panel data is already
+// fetched, and dropping it with the tick would lose those keywords for the
+// whole interval — the checks below run without them.
 const AUTO_IMPORT_KEYS_PER_TICK = 25;
 const AUTO_IMPORT_TIMEOUT_MS = 30_000;
 
 // Cron body for the `scheduled` Worker handler: start a rank-check run for every
 // config that's due. Wrapped in `withPgClient` at the entrypoint (server.ts).
-export async function runScheduledRankChecks(env: Env) {
+// `ctx` is the cron's ExecutionContext — only waitUntil is read, to keep an
+// auto-import that outlives the tick alive until its inserts land.
+export async function runScheduledRankChecks(
+  env: Env,
+  ctx?: { waitUntil: (promise: Promise<unknown>) => void },
+) {
   // Nothing is claimed while the pause flag is on, so every config stays due
   // and the scheduler works through the backlog, oldest first and within the
   // per-tick budget, once it's turned off. Runs already started keep going.
@@ -89,9 +97,13 @@ export async function runScheduledRankChecks(env: Env) {
     (config) => config.autoKeywordImport,
   );
   if (autoImportConfigs.length > 0) {
+    const sync = syncAutoImportedKeywords(
+      autoImportConfigs,
+      AUTO_IMPORT_KEYS_PER_TICK,
+    );
     try {
       autoImported = await Promise.race([
-        syncAutoImportedKeywords(autoImportConfigs, AUTO_IMPORT_KEYS_PER_TICK),
+        sync,
         new Promise<number>((resolve) =>
           setTimeout(() => resolve(0), AUTO_IMPORT_TIMEOUT_MS),
         ),
@@ -99,6 +111,12 @@ export async function runScheduledRankChecks(env: Env) {
     } catch (err) {
       console.error("[cron] Panel keyword auto-import failed:", err);
     }
+    // A sync still running past the deadline must not be cancelled with the
+    // tick: its keywords are already fetched from the panels, and dropping it
+    // loses them until the next scheduled check (this tick's checks run
+    // without them). waitUntil keeps the isolate alive until the inserts
+    // land; per-key failures were already logged inside the sync.
+    ctx?.waitUntil(sync.catch(() => {}));
   }
 
   const keywordCounts = await RankTrackingRepository.getKeywordCountsForConfigs(

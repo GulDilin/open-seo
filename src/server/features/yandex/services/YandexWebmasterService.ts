@@ -278,6 +278,10 @@ async function getSearchPerformance(input: {
   /** Skip the previous-window comparison. Consumers that only need the query
    *  rows (keyword auto-import) avoid doubling the popular-queries pages. */
   includeChange?: boolean;
+  /** Skip the site-summary and host reads. Consumers that only need the
+   *  query rows (keyword auto-import) avoid two more serial round-trips per
+   *  sync for fields they never read. */
+  includeSummary?: boolean;
 }): Promise<YandexSearchPerformanceResult> {
   const connection = await YandexConnectionRepository.getByProjectId(
     input.projectId,
@@ -311,10 +315,19 @@ async function getSearchPerformance(input: {
   // The change compares the previous same-length window over the same
   // queries. The reported window is shifted (not the requested one) so a site
   // with clamped history compares like-for-like windows. Best-effort: a
-  // failure degrades the Change column, not the whole section.
+  // failure degrades the Change column, not the whole section. Summary and
+  // host info are skipped when includeSummary is false (keyword auto-import
+  // only reads the rows); both resolve null then.
+  const wantsSummary = input.includeSummary !== false;
+  const summaryRead = wantsSummary
+    ? client.getSummary(connection.hostId)
+    : Promise.resolve(null);
+  const hostInfoRead = wantsSummary
+    ? client.getHostInfo(connection.hostId)
+    : Promise.resolve(null);
   const [summary, hostInfo, previous] = await Promise.allSettled([
-    client.getSummary(connection.hostId),
-    client.getHostInfo(connection.hostId),
+    summaryRead,
+    hostInfoRead,
     current.rows.length > 0 && input.includeChange !== false
       ? (async () => {
           const window = previousPeriod(
@@ -370,7 +383,9 @@ async function getSearchPerformance(input: {
           : String(summary.reason)
         : null,
     indexingStatus:
-      hostInfo.status === "fulfilled" ? hostInfo.value.indexingStatus : null,
+      hostInfo.status === "fulfilled"
+        ? (hostInfo.value?.indexingStatus ?? null)
+        : null,
   };
 }
 
