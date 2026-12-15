@@ -63,8 +63,8 @@ export function DashboardRankVisibility({ projectId }: { projectId: string }) {
             metrics={rankVisibilityMetrics(data.current, data.previous)}
           />
           <p className="text-xs text-muted-foreground">
-            How many tracked keywords rank in the top 3, 10 and 50 — change
-            over the last {data.sinceDays} days.
+            How many tracked keywords rank in the top 3, 10 and 50 — change over
+            the last {data.sinceDays} days.
           </p>
         </div>
       )}

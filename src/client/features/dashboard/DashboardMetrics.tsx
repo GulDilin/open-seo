@@ -21,7 +21,10 @@ function changeClass(change: number | null): string {
 
 type MetricChangeFormat = "percent" | "count";
 
-function changeLabel(change: number | null, format: MetricChangeFormat): string {
+function changeLabel(
+  change: number | null,
+  format: MetricChangeFormat,
+): string {
   if (change === null) return "—";
   const sign = change > 0 ? "+" : "";
   return format === "count" ? `${sign}${change}` : `${sign}${change}%`;
