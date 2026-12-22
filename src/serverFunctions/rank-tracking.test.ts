@@ -1,0 +1,122 @@
+import { describe, expect, it, vi } from "vitest";
+import type { z } from "zod";
+import { getRankVisibilitySnapshot } from "./rank-tracking";
+
+// Only the repository seam the visibility snapshot reads; the module's other
+// collaborators are never reached.
+const mocks = vi.hoisted(() => ({
+  // The handler reads only `devices`, so the fixture rows carry just that.
+  getConfigsForProject:
+    vi.fn<
+      (
+        projectId: string,
+      ) => Promise<{ devices: "both" | "desktop" | "mobile" }[]>
+    >(),
+  getProjectVisibilitySnapshot: vi.fn<
+    (input: {
+      projectId: string;
+      device: "desktop" | "mobile";
+      asOf?: string;
+    }) => Promise<{
+      tracked: number;
+      top3: number;
+      top10: number;
+      top50: number;
+    }>
+  >(),
+}));
+
+vi.mock("cloudflare:workers", () => ({ env: {}, waitUntil: vi.fn() }));
+vi.mock("@/serverFunctions/middleware", () => ({
+  requireProjectContext: [],
+  requireAuthenticatedContext: [],
+}));
+vi.mock("@/server/lib/posthog", () => ({ captureServerEvent: vi.fn() }));
+vi.mock("@/server/email/onboarding-drip", () => ({
+  markOnboardingMilestone: vi.fn(),
+}));
+vi.mock(
+  "@/server/features/rank-tracking/repositories/RankTrackingRepository",
+  () => ({
+    RankTrackingRepository: {
+      getConfigsForProject: mocks.getConfigsForProject,
+      getProjectVisibilitySnapshot: mocks.getProjectVisibilitySnapshot,
+    },
+  }),
+);
+// Bare handler alongside the validator chain: rank-tracking.ts also defines a
+// validator-less server function (getScheduledRankChecksPaused).
+vi.mock("@tanstack/react-start", () => ({
+  createServerFn: () => ({
+    middleware: () => ({
+      validator: (schema: z.ZodType) => ({
+        handler:
+          (
+            handler: (input: {
+              data: unknown;
+              context: { projectId: string };
+            }) => unknown,
+          ) =>
+          ({ data }: { data: unknown }) =>
+            handler({
+              data: schema.parse(data),
+              context: { projectId: "authorized-project" },
+            }),
+      }),
+      handler:
+        (
+          handler: (input: {
+            data: unknown;
+            context: { projectId: string };
+          }) => unknown,
+        ) =>
+        ({ data }: { data: unknown }) =>
+          handler({
+            data,
+            context: { projectId: "authorized-project" },
+          }),
+    }),
+  }),
+}));
+
+const projectId = "30535b8f-7b5b-4d82-8d97-2dc11184d3aa";
+
+/** The devices both visibility queries ran with — current, then previous. */
+const queriedDevices = () =>
+  mocks.getProjectVisibilitySnapshot.mock.calls.map(([input]) => input.device);
+
+describe("getRankVisibilitySnapshot", () => {
+  it("follows a mobile-only tracker, so its positions reach the dashboard card", async () => {
+    mocks.getConfigsForProject.mockResolvedValue([{ devices: "mobile" }]);
+    mocks.getProjectVisibilitySnapshot
+      .mockResolvedValueOnce({ tracked: 2, top3: 1, top10: 2, top50: 2 })
+      .mockResolvedValueOnce({ tracked: 1, top3: 0, top10: 1, top50: 1 });
+
+    const result = await getRankVisibilitySnapshot({ data: { projectId } });
+
+    expect(mocks.getConfigsForProject).toHaveBeenCalledWith(
+      "authorized-project",
+    );
+    expect(queriedDevices()).toEqual(["mobile", "mobile"]);
+    expect(result).toEqual({
+      sinceDays: 7,
+      current: { tracked: 2, top3: 1, top10: 2, top50: 2 },
+      previous: { tracked: 1, top3: 0, top10: 1, top50: 1 },
+    });
+  });
+
+  it("stays on desktop while any active tracker checks it", async () => {
+    mocks.getConfigsForProject.mockResolvedValue([
+      { devices: "mobile" },
+      { devices: "both" },
+    ]);
+    const snapshot = { tracked: 4, top3: 2, top10: 3, top50: 4 };
+    mocks.getProjectVisibilitySnapshot
+      .mockResolvedValueOnce(snapshot)
+      .mockResolvedValueOnce(snapshot);
+
+    await getRankVisibilitySnapshot({ data: { projectId } });
+
+    expect(queriedDevices()).toEqual(["desktop", "desktop"]);
+  });
+});

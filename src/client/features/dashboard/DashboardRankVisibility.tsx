@@ -8,7 +8,7 @@ import { rankVisibilityMetrics } from "@/client/features/dashboard/rankVisibilit
 import { getRankVisibilitySnapshot } from "@/serverFunctions/rank-tracking";
 
 /** The project's own "keywords in top" card on the dashboard Overview: how
- *  many tracked keywords rank in the top 3, 10 and 50 (desktop positions of
+ *  many tracked keywords rank in the top 3, 10 and 50 (the device follows
  *  the active trackers) and how each bucket moved since the previous window.
  *  First-party data, so the card always renders and degrades itself — no
  *  tracked keywords yet shows the setup pitch, a failed query the error text. */

@@ -474,21 +474,33 @@ const getRankVisibilitySnapshotSchema = z.object({
 });
 
 /** The dashboard's "keywords in top" panel: the current cumulative buckets
- *  plus the state `sinceDays` ago for the delta. The device is fixed to
- *  desktop — the primary device of the dashboard's summary; the engine/
- *  device/market switches belong to the rank-tracking page, not this panel. */
+ *  plus the state `sinceDays` ago for the delta. The device follows the active
+ *  trackers — desktop while any of them checks it, mobile only when every
+ *  tracker is mobile-only — the same rule as the rank-tracking page, so a
+ *  project's card can't sit on an empty device view while its trackers hold
+ *  positions. The engine/market switches belong to the rank-tracking page,
+ *  not this panel. */
 export const getRankVisibilitySnapshot = createServerFn({ method: "POST" })
   .middleware(requireProjectContext)
   .validator(getRankVisibilitySnapshotSchema)
   .handler(async ({ data, context }) => {
+    const configs = await RankTrackingRepository.getConfigsForProject(
+      context.projectId,
+    );
+    const device: "desktop" | "mobile" = configs.some(
+      (config) => config.devices !== "mobile",
+    )
+      ? "desktop"
+      : "mobile";
+
     const [current, previous] = await Promise.all([
       RankTrackingRepository.getProjectVisibilitySnapshot({
         projectId: context.projectId,
-        device: "desktop",
+        device,
       }),
       RankTrackingRepository.getProjectVisibilitySnapshot({
         projectId: context.projectId,
-        device: "desktop",
+        device,
         // The state as of the cutoff: only snapshots strictly before it count.
         asOf: new Date(Date.now() - data.sinceDays * 86_400_000).toISOString(),
       }),
