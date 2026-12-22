@@ -4,11 +4,30 @@ import { drizzle } from "drizzle-orm/sqlite-proxy";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GscTokenError } from "@/server/lib/gscErrors";
 import { YandexWebmasterApiError } from "@/server/lib/yandexWebmasterErrors";
-import { IndexStatusService } from "./IndexStatusService";
+import {
+  EVENTS,
+  IMPRESSION_ROWS,
+  IN_SEARCH,
+  INSPECTIONS,
+  read,
+  rowIndex,
+} from "./indexStatusTestSupport";
 
 // The repository under the service runs against real SQLite (my migration);
 // only the GSC/Yandex clients, the connection repositories, and the audit
 // repository are module-mocked.
+/** Audit pages the fake latest audit contains: a bare string is a plain
+ *  indexable 200 page, objects override the indexability fields the
+ *  collectors read. */
+type AuditPageSeed =
+  | string
+  | {
+      url: string;
+      isIndexable?: boolean;
+      fetchClass?: "ok" | "blocked" | "rate_limited" | "error";
+      canonicalUrl?: string | null;
+    };
+
 const state = vi.hoisted(() => {
   const gscMocks = {
     querySearchAnalytics: vi.fn<() => Promise<unknown[]>>(),
@@ -40,7 +59,7 @@ const state = vi.hoisted(() => {
       connectedByUserId: string;
       yandexAccountId: string | null;
     } | null,
-    auditPages: null as string[] | null,
+    auditPages: null as AuditPageSeed[] | null,
     gscMocks,
     yandexMocks,
   };
@@ -110,62 +129,21 @@ vi.mock("@/server/features/audit/repositories/AuditRepository", () => ({
     getLatestAuditForProject: () =>
       Promise.resolve(state.auditPages === null ? null : { id: "a1" }),
     getPagesForAudit: () =>
-      Promise.resolve((state.auditPages ?? []).map((url) => ({ url }))),
+      Promise.resolve(
+        (state.auditPages ?? []).map((page) => {
+          const record = typeof page === "string" ? { url: page } : page;
+          return {
+            isIndexable: true,
+            fetchClass: "ok",
+            canonicalUrl: null,
+            ...record,
+          };
+        }),
+      ),
     hasPagesForAudit: () =>
       Promise.resolve((state.auditPages ?? []).length > 0),
   },
 }));
-
-const IMPRESSION_ROWS = ["/indexed-by-impressions", "/inspected-pass"].map(
-  (path) => ({
-    keys: [`https://site.example${path}`],
-    clicks: 1,
-    impressions: 10,
-    ctr: 0.1,
-    position: 5,
-  }),
-);
-
-const INSPECTIONS: Record<
-  string,
-  { verdict?: string; coverageState?: string }
-> = {
-  "https://site.example/inspected-pass": {
-    verdict: "PASS",
-    coverageState: "Submitted and indexed",
-  },
-  "https://site.example/inspected-blocked": {
-    verdict: "NEGATIVE",
-    coverageState: "Excluded by 'noindex' tag",
-  },
-};
-
-const IN_SEARCH = [
-  {
-    url: "https://site.example/indexed-by-impressions/",
-    lastAccess: "2026-11-01",
-    title: "In search",
-  },
-  {
-    url: "https://site.example/in-search-and-removed",
-    lastAccess: "2026-11-01",
-    title: null,
-  },
-];
-const REMOVED_EVENT = (url: string) => ({
-  url,
-  event: "REMOVED_FROM_SEARCH" as const,
-  excludedUrlStatus: "DUPLICATE",
-  badHttpStatus: null,
-  targetUrl: null,
-  eventDate: "2026-11-10",
-  lastAccess: "2026-11-10",
-  title: null,
-});
-const EVENTS = [
-  REMOVED_EVENT("https://site.example/removed-duplicate"),
-  REMOVED_EVENT("https://site.example/in-search-and-removed"),
-];
 
 function connectBoth() {
   state.gscConnection = { siteUrl: "sc-domain:site.example" };
@@ -176,24 +154,6 @@ function connectBoth() {
     connectedByUserId: "u1",
     yandexAccountId: "ya-1",
   };
-}
-
-async function read(input: {
-  problemsOnly?: boolean;
-  pageSize?: number;
-  force?: boolean;
-}) {
-  return IndexStatusService.getIndexStatus({
-    projectId: "p1",
-    problemsOnly: input.problemsOnly ?? false,
-    page: 1,
-    pageSize: input.pageSize ?? 100,
-    force: input.force,
-  });
-}
-
-function rowIndex(result: Awaited<ReturnType<typeof read>>) {
-  return new Map(result.rows.map((row) => [row.url, row]));
 }
 
 beforeEach(() => {
@@ -437,5 +397,52 @@ describe("IndexStatusService.getIndexStatus", () => {
 
     const problems = rowIndex(await read({ problemsOnly: true }));
     expect(problems.get("https://site.example/audit-only")).toBeDefined();
+  });
+
+  it("leaves audit pages the site does not offer to search engines out of the universe", async () => {
+    connectBoth();
+    state.auditPages = [
+      "https://site.example/indexable",
+      { url: "https://site.example/noindexed", isIndexable: false },
+      { url: "https://site.example/failed", fetchClass: "error" },
+      {
+        url: "https://site.example/canonicalized",
+        canonicalUrl: "https://site.example/indexable",
+      },
+    ];
+
+    const rows = rowIndex(await read({ force: true }));
+    expect(rows.get("https://site.example/indexable")).toBeDefined();
+    // noindex, failed fetches, and cross-canonical pages are expected to be
+    // out of the index: they never enter the universe, so they can neither
+    // flood the problems list nor spend the inspection quota.
+    expect(rows.get("https://site.example/noindexed")).toBeUndefined();
+    expect(rows.get("https://site.example/failed")).toBeUndefined();
+    expect(rows.get("https://site.example/canonicalized")).toBeUndefined();
+  });
+
+  it("prunes audit-sourced pages the latest audit no longer surfaces", async () => {
+    connectBoth();
+    // /indexed-by-impressions is known to the audit and to Search Console;
+    // /audit-only only to the audit.
+    state.auditPages = [
+      "https://site.example/indexed-by-impressions",
+      "https://site.example/audit-only",
+    ];
+    await read({ force: true });
+
+    // The next collect reflects a fresh audit where /audit-only is gone.
+    state.auditPages = ["https://site.example/other-page"];
+    state.database!.exec(
+      "UPDATE index_status_runs SET collected_at = '2000-01-01T00:00:00.000Z'",
+    );
+    const rows = rowIndex(await read({ force: true }));
+    // The dropped audit-only page is gone instead of staying a permanent
+    // "presumably not indexed" problem…
+    expect(rows.get("https://site.example/audit-only")).toBeUndefined();
+    // …and a page another source still vouches for survives the prune.
+    expect(
+      rows.get("https://site.example/indexed-by-impressions"),
+    ).toBeDefined();
   });
 });

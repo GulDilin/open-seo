@@ -1,0 +1,6 @@
+
+> open-seo@0.1.32 types:check C:\Users\user\projects\shark\open-seo
+> tsc --noEmit
+
+
+C:\Users\user\projects\shark\open-seo>

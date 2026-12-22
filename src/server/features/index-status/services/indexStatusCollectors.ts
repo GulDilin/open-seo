@@ -115,10 +115,24 @@ function freshInspection(check: IndexStatusCheckRow | undefined): boolean {
   );
 }
 
-/** Pages from the latest site audit (read-only): crawled URLs join the page
- *  universe even when no search engine has reported them yet. Returns false
- *  when there is nothing to record (no audit yet), so the caller knows not to
- *  mark the collector as done for this cycle. */
+/** Pages from the latest site audit (read-only): only URLs the site itself
+ *  offers to search engines join the page universe. noindex pages, redirects,
+ *  failed fetches, and pages canonicaling elsewhere are expected to be out of
+ *  the index — tracking them would read as permanent indexation problems and
+ *  burn the inspection quota on pages that can never pass. Returns false when
+ *  there is nothing to record (no audit yet), so the caller knows not to mark
+ *  the collector as done for this cycle. */
+function isAuditPageTrackable(page: {
+  url: string;
+  isIndexable: boolean;
+  fetchClass: string;
+  canonicalUrl: string | null;
+}): boolean {
+  if (!page.isIndexable || page.fetchClass !== "ok") return false;
+  const canonical = page.canonicalUrl === null ? page.url : page.canonicalUrl;
+  return normalizePageUrl(canonical) === normalizePageUrl(page.url);
+}
+
 export async function collectAuditPages(input: {
   projectId: string;
   now: string;
@@ -127,7 +141,12 @@ export async function collectAuditPages(input: {
   if (!audit) return false;
   const pages = await AuditRepository.getPagesForAudit(audit.id);
   const urls = [
-    ...normalizedSet(pages.slice(0, AUDIT_PAGES_LIMIT).map((page) => page.url)),
+    ...normalizedSet(
+      pages
+        .filter(isAuditPageTrackable)
+        .slice(0, AUDIT_PAGES_LIMIT)
+        .map((page) => page.url),
+    ),
   ];
   if (urls.length === 0) return false;
   await IndexStatusRepository.upsertPages(
@@ -141,6 +160,10 @@ export async function collectAuditPages(input: {
       return pageId ? [{ pageId, source: "audit_crawl" as const }] : [];
     }),
   );
+  // Pages the latest audit no longer surfaces lose their audit discovery; a
+  // page left with no source at all (fixed, removed, or now non-indexable)
+  // disappears entirely instead of sitting in the problems list forever.
+  await IndexStatusRepository.pruneAuditSources(input.projectId, new Set(urls));
   return true;
 }
 

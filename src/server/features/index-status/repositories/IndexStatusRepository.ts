@@ -173,6 +173,67 @@ async function lastCollectedAt(
   return row?.collectedAt ?? null;
 }
 
+/** Drop audit_crawl discovery for pages the latest audit no longer surfaces,
+ *  then delete pages left with no source at all — their verdicts cascade with
+ *  them. Keeps the audit-sourced slice of the universe in sync with reality:
+ *  fixed, removed, or now-non-indexable pages stop reading as problems. */
+async function pruneAuditSources(
+  projectId: string,
+  keepUrls: ReadonlySet<string>,
+): Promise<void> {
+  const auditSources = await db
+    .select({
+      id: indexStatusPageSources.id,
+      pageId: indexStatusPageSources.pageId,
+      url: indexStatusPages.url,
+    })
+    .from(indexStatusPageSources)
+    .innerJoin(
+      indexStatusPages,
+      eq(indexStatusPageSources.pageId, indexStatusPages.id),
+    )
+    .where(
+      and(
+        eq(indexStatusPages.projectId, projectId),
+        eq(indexStatusPageSources.source, "audit_crawl"),
+      ),
+    );
+  const staleIds = auditSources
+    .filter((row) => !keepUrls.has(row.url))
+    .map((row) => row.id);
+  if (staleIds.length > 0) {
+    await executeInBatches(staleIds, (tx, id) =>
+      tx
+        .delete(indexStatusPageSources)
+        .where(eq(indexStatusPageSources.id, id)),
+    );
+  }
+
+  // Orphan scan after the deletes: a page whose every source is gone has no
+  // collector vouching for it anymore.
+  const pages = await db
+    .select({ id: indexStatusPages.id })
+    .from(indexStatusPages)
+    .where(eq(indexStatusPages.projectId, projectId));
+  const remaining = await db
+    .select({ pageId: indexStatusPageSources.pageId })
+    .from(indexStatusPageSources)
+    .innerJoin(
+      indexStatusPages,
+      eq(indexStatusPageSources.pageId, indexStatusPages.id),
+    )
+    .where(eq(indexStatusPages.projectId, projectId));
+  const sourced = new Set(remaining.map((row) => row.pageId));
+  const orphanIds = pages
+    .filter((page) => !sourced.has(page.id))
+    .map((page) => page.id);
+  if (orphanIds.length > 0) {
+    await executeInBatches(orphanIds, (tx, id) =>
+      tx.delete(indexStatusPages).where(eq(indexStatusPages.id, id)),
+    );
+  }
+}
+
 async function markCollected(
   projectId: string,
   collector: IndexStatusCollector,
@@ -192,6 +253,7 @@ export const IndexStatusRepository = {
   listPageIds,
   saveSources,
   saveChecks,
+  pruneAuditSources,
   listChecks,
   listSources,
   listPages,

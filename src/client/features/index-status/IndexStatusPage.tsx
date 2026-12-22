@@ -197,7 +197,10 @@ export function IndexStatusPage({
             Every page known to your connected search engines, with why a page
             is missing from an index. Google verdicts come from quota-limited
             URL inspections (cached per page) and impressions; Yandex verdicts
-            come from its in-search and excluded-page samples.
+            come from its in-search and excluded-page samples. Verdicts re-check
+            on every refresh — impressions and Yandex samples re-collect each
+            time, URL inspections re-run after 30 days, and pages the latest
+            site audit no longer finds drop off.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

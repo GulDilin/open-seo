@@ -272,6 +272,7 @@ async function getPagesForAudit(auditId: string) {
       statusCode: auditPages.statusCode,
       fetchClass: auditPages.fetchClass,
       redirectUrl: auditPages.redirectUrl,
+      canonicalUrl: auditPages.canonicalUrl,
       title: auditPages.title,
       metaDescription: auditPages.metaDescription,
       wordCount: auditPages.wordCount,
