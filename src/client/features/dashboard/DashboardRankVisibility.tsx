@@ -1,17 +1,30 @@
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { CardShell } from "@/client/components/CardShell";
+import type { ChartConfig } from "@/client/components/ui/chart";
 import { Skeleton } from "@/client/components/ui/skeleton";
 import { moreDetailsClass } from "@/client/features/dashboard/cardParts";
-import { MetricRow } from "@/client/features/dashboard/DashboardMetrics";
-import { rankVisibilityMetrics } from "@/client/features/dashboard/rankVisibility";
+import {
+  MetricRow,
+  TrendChart,
+} from "@/client/features/dashboard/DashboardMetrics";
+import {
+  rankVisibilityMetrics,
+  rankVisibilityTrendSeries,
+} from "@/client/features/dashboard/rankVisibility";
 import { getRankVisibilitySnapshot } from "@/serverFunctions/rank-tracking";
+
+const trendChartConfig = {
+  top10: { label: "Top 10", color: "var(--chart-1)" },
+  top50: { label: "Top 50", color: "var(--chart-2)" },
+} satisfies ChartConfig;
 
 /** The project's own "keywords in top" card on the dashboard Overview: how
  *  many tracked keywords rank in the top 3, 10 and 50 (the device follows
- *  the active trackers) and how each bucket moved since the previous window.
- *  First-party data, so the card always renders and degrades itself — no
- *  tracked keywords yet shows the setup pitch, a failed query the error text. */
+ *  the active trackers), how each bucket moved since the previous window,
+ *  and a small trend chart of the top 10 and top 50 lines. First-party data,
+ *  so the card always renders and degrades itself — no tracked keywords yet
+ *  shows the setup pitch, a failed query the error text. */
 export function DashboardRankVisibility({ projectId }: { projectId: string }) {
   const query = useQuery({
     queryKey: ["rankVisibility", projectId],
@@ -19,6 +32,7 @@ export function DashboardRankVisibility({ projectId }: { projectId: string }) {
     staleTime: 10 * 60_000,
   });
   const data = query.data;
+  const trendSeries = data ? rankVisibilityTrendSeries(data.trend) : [];
   return (
     <CardShell
       title="Rank tracking"
@@ -37,13 +51,16 @@ export function DashboardRankVisibility({ projectId }: { projectId: string }) {
           Couldn&rsquo;t load rank tracking data. Try again shortly.
         </p>
       ) : !data ? (
-        <div className="flex flex-wrap gap-x-6 gap-y-3" aria-busy>
-          {[0, 1, 2].map((index) => (
-            <div key={index} className="space-y-2">
-              <Skeleton className="h-3 w-20" />
-              <Skeleton className="h-6 w-14" />
-            </div>
-          ))}
+        <div className="flex flex-1 flex-col gap-4" aria-busy>
+          <div className="flex flex-wrap gap-x-6 gap-y-3">
+            {[0, 1, 2].map((index) => (
+              <div key={index} className="space-y-2">
+                <Skeleton className="h-3 w-20" />
+                <Skeleton className="h-6 w-14" />
+              </div>
+            ))}
+          </div>
+          <Skeleton className="min-h-28 flex-1" />
         </div>
       ) : data.current.tracked === 0 ? (
         <p className="text-sm text-muted-foreground">
@@ -62,6 +79,20 @@ export function DashboardRankVisibility({ projectId }: { projectId: string }) {
           <MetricRow
             metrics={rankVisibilityMetrics(data.current, data.previous)}
           />
+          {/* Weekly checks mean a month can hold a single point — a one-point
+              line draws nothing, so the chart waits for two. */}
+          {trendSeries.length >= 2 ? (
+            <>
+              <TrendChart config={trendChartConfig} data={trendSeries} />
+              <p className="text-xs text-muted-foreground">
+                Top 10 and top 50 over the last {data.trendDays} days.
+              </p>
+            </>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Not enough checks yet to draw a trend.
+            </p>
+          )}
           <p className="text-xs text-muted-foreground">
             How many tracked keywords rank in the top 3, 10 and 50 — change over
             the last {data.sinceDays} days.

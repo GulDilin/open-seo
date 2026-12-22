@@ -24,6 +24,24 @@ const mocks = vi.hoisted(() => ({
       top50: number;
     }>
   >(),
+  getProjectTrend: vi.fn<
+    (input: {
+      projectId: string;
+      device: "desktop" | "mobile";
+      sinceDays: number;
+    }) => Promise<
+      Array<{
+        day: string;
+        total: unknown;
+        pages: unknown;
+        top1: unknown;
+        top2to5: unknown;
+        top6to10: unknown;
+        top11to50: unknown;
+        keywordsTotal: unknown;
+      }>
+    >
+  >(),
 }));
 
 vi.mock("cloudflare:workers", () => ({ env: {}, waitUntil: vi.fn() }));
@@ -41,6 +59,7 @@ vi.mock(
     RankTrackingRepository: {
       getConfigsForProject: mocks.getConfigsForProject,
       getProjectVisibilitySnapshot: mocks.getProjectVisibilitySnapshot,
+      getProjectTrend: mocks.getProjectTrend,
     },
   }),
 );
@@ -91,6 +110,19 @@ describe("getRankVisibilitySnapshot", () => {
     mocks.getProjectVisibilitySnapshot
       .mockResolvedValueOnce({ tracked: 2, top3: 1, top10: 2, top50: 2 })
       .mockResolvedValueOnce({ tracked: 1, top3: 0, top10: 1, top50: 1 });
+    // A string aggregate exercises the normalization on the way to the card.
+    mocks.getProjectTrend.mockResolvedValueOnce([
+      {
+        day: "2026-12-20",
+        total: 4,
+        pages: 2,
+        top1: "1",
+        top2to5: 1,
+        top6to10: 2,
+        top11to50: 0,
+        keywordsTotal: 5,
+      },
+    ]);
 
     const result = await getRankVisibilitySnapshot({ data: { projectId } });
 
@@ -98,10 +130,29 @@ describe("getRankVisibilitySnapshot", () => {
       "authorized-project",
     );
     expect(queriedDevices()).toEqual(["mobile", "mobile"]);
+    expect(mocks.getProjectTrend).toHaveBeenCalledWith({
+      projectId: "authorized-project",
+      device: "mobile",
+      sinceDays: 30,
+    });
     expect(result).toEqual({
       sinceDays: 7,
+      trendDays: 30,
       current: { tracked: 2, top3: 1, top10: 2, top50: 2 },
       previous: { tracked: 1, top3: 0, top10: 1, top50: 1 },
+      trend: [
+        {
+          day: "2026-12-20",
+          total: 4,
+          pages: 2,
+          top1: 1,
+          top2to5: 1,
+          top6to10: 2,
+          top11to50: 0,
+          notInTop50: 0,
+          notChecked: 1,
+        },
+      ],
     });
   });
 
@@ -114,9 +165,13 @@ describe("getRankVisibilitySnapshot", () => {
     mocks.getProjectVisibilitySnapshot
       .mockResolvedValueOnce(snapshot)
       .mockResolvedValueOnce(snapshot);
+    mocks.getProjectTrend.mockResolvedValueOnce([]);
 
     await getRankVisibilitySnapshot({ data: { projectId } });
 
     expect(queriedDevices()).toEqual(["desktop", "desktop"]);
+    expect(mocks.getProjectTrend).toHaveBeenCalledWith(
+      expect.objectContaining({ device: "desktop" }),
+    );
   });
 });

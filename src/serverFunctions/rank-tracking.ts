@@ -471,10 +471,12 @@ export const getRankProjectSummary = createServerFn({ method: "POST" })
 const getRankVisibilitySnapshotSchema = z.object({
   projectId: z.string().uuid(),
   sinceDays: z.number().int().positive().max(365).default(7),
+  trendDays: z.number().int().positive().max(365).default(30),
 });
 
-/** The dashboard's "keywords in top" panel: the current cumulative buckets
- *  plus the state `sinceDays` ago for the delta. The device follows the active
+/** The dashboard's "keywords in top" panel: the current cumulative buckets,
+ *  the state `sinceDays` ago for the delta, and the per-day visibility trend
+ *  over `trendDays` for the card's small chart. The device follows the active
  *  trackers — desktop while any of them checks it, mobile only when every
  *  tracker is mobile-only — the same rule as the rank-tracking page, so a
  *  project's card can't sit on an empty device view while its trackers hold
@@ -493,7 +495,7 @@ export const getRankVisibilitySnapshot = createServerFn({ method: "POST" })
       ? "desktop"
       : "mobile";
 
-    const [current, previous] = await Promise.all([
+    const [current, previous, trend] = await Promise.all([
       RankTrackingRepository.getProjectVisibilitySnapshot({
         projectId: context.projectId,
         device,
@@ -504,12 +506,21 @@ export const getRankVisibilitySnapshot = createServerFn({ method: "POST" })
         // The state as of the cutoff: only snapshots strictly before it count.
         asOf: new Date(Date.now() - data.sinceDays * 86_400_000).toISOString(),
       }),
+      // The trend the rank-tracking page charts: the latest full run per
+      // config per day, so a subset re-check can't spike a day.
+      RankTrackingRepository.getProjectTrend({
+        projectId: context.projectId,
+        device,
+        sinceDays: data.trendDays,
+      }),
     ]);
     return {
       sinceDays: data.sinceDays,
+      trendDays: data.trendDays,
       current,
       // Nothing was checked at the cutoff yet — the UI renders a dash.
       previous: previous.tracked === 0 ? null : previous,
+      trend: trend.map((row) => ({ day: row.day, ...toSummaryPoint(row) })),
     };
   });
 
