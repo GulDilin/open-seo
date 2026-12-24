@@ -2,7 +2,7 @@ import type { InferSelectModel } from "drizzle-orm";
 import { z } from "zod";
 import { rankTrackingConfigs } from "@/db/schema";
 import { isSupportedLanguageCode } from "@/shared/keyword-locations";
-import { searchEngineField } from "@/shared/search-engines";
+import { searchEngineField, searchEngineSchema } from "@/shared/search-engines";
 import {
   MAX_KEYWORDS_PER_CONFIG,
   MAX_TRACKED_KEYWORD_LENGTH,
@@ -83,7 +83,9 @@ export const getPanelKeywordSuggestionsSchema = z.object({
   domain: domainField.optional(),
   // A keyword tracked by a tracker on ANOTHER engine is still a suggestion
   // for this one — subtraction is engine-scoped when the engine is known.
-  searchEngine: searchEngineField.optional(),
+  // The plain enum, not searchEngineField: an omitted engine means the
+  // engine isn't known, not "google".
+  searchEngine: searchEngineSchema.optional(),
 });
 
 export const createConfigSchema = z.object({
@@ -195,7 +197,10 @@ export const getProjectTrendSchema = z.object({
   projectId: z.string().uuid(),
   device: deviceEnum,
   sinceDays: sinceDaysField,
-  searchEngine: searchEngineField.optional(),
+  // The plain enum, not searchEngineField: the form default ("omitted means
+  // google") must not leak into a cross-engine read — an omitted engine here
+  // means ALL engines.
+  searchEngine: searchEngineSchema.optional(),
   // locationName null = the national market; absent locationCode = any market.
   locationCode: z.number().int().positive().optional(),
   locationName: z.string().min(1).max(200).nullable().optional(),
