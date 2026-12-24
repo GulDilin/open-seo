@@ -486,6 +486,17 @@ export interface RankProjectTrendPoint {
 /** A trend point without its day — the shape the summary tiles take. */
 export type RankProjectSummary = Omit<RankProjectTrendPoint, "day">;
 
+/** One day of one engine's project trend: the engine's trackers' states that
+ *  day — each tracker carried forward from its latest full run on or before
+ *  the day — with the buckets summed across them. `keywordsTotal` is the
+ *  carried runs' total, so a caller re-deriving notChecked for a cross-engine
+ *  sum gets the same number the per-engine rows already carry. */
+export interface RankEngineDaySummary extends RankProjectSummary {
+  day: string;
+  searchEngine: RankTrackingConfig["searchEngine"];
+  keywordsTotal: number;
+}
+
 /** SQLite aggregates can come back as strings; normalize once. */
 export function toCount(value: unknown): number {
   return Number(value) || 0;

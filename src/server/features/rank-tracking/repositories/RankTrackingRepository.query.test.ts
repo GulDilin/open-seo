@@ -139,11 +139,12 @@ async function seedConfig(input: {
   isActive?: number;
   lastSkipReason?: string | null;
   searchEngine?: string;
+  devices?: "both" | "desktop" | "mobile";
 }) {
   await client.execute({
     sql: `INSERT INTO rank_tracking_configs
-      (id, project_id, domain, serp_depth, schedule_interval, is_active, next_check_at, last_skip_reason, search_engine)
-      VALUES (?, ?, ?, 20, ?, ?, ?, ?, ?)`,
+      (id, project_id, domain, serp_depth, schedule_interval, is_active, next_check_at, last_skip_reason, search_engine, devices)
+      VALUES (?, ?, ?, 20, ?, ?, ?, ?, ?, ?)`,
     args: [
       input.id,
       input.projectId ?? "proj_1",
@@ -155,6 +156,7 @@ async function seedConfig(input: {
         : input.nextCheckAt,
       input.lastSkipReason ?? null,
       input.searchEngine ?? "google",
+      input.devices ?? "both",
     ],
   });
 }
@@ -361,6 +363,10 @@ function daysAgo(days: number) {
     .replace("T", " ");
 }
 
+function dayOf(startedAt: string) {
+  return startedAt.slice(0, 10);
+}
+
 async function seedKeyword(configId: string, keywordId: string) {
   await client.execute({
     sql: "INSERT INTO rank_tracking_keywords (id, config_id, keyword) VALUES (?, ?, ?)",
@@ -452,7 +458,7 @@ async function seedRun(id: string, status: string) {
 }
 
 describe("getProjectTrend", () => {
-  it("sums per-day buckets across configs and counts distinct ranking pages", async () => {
+  it("returns one row per tracker per day with its own buckets and engine", async () => {
     await seedProject("proj_1");
     await seedConfig({ id: "cfg_g" });
     await seedConfig({ id: "cfg_y", searchEngine: "yandex" });
@@ -462,7 +468,7 @@ describe("getProjectTrend", () => {
       configId: "cfg_g",
       startedAt: daysAgo(2),
       // Two snapshots but three tracked keywords: one check failed. The
-      // per-day keywordsTotal must stay 3 — not multiplied by snapshots.
+      // tracker's keywordsTotal must stay 3 — not multiplied by snapshots.
       keywordsTotal: 3,
       snapshots: [
         { keywordId: "g_kw1", position: 1, url: "https://s/a" },
@@ -475,7 +481,7 @@ describe("getProjectTrend", () => {
       startedAt: daysAgo(2),
       snapshots: [
         { keywordId: "y_kw1", position: 3, url: "https://s/c" },
-        // A mobile row never leaks into the desktop trend.
+        // A mobile row never leaks into a desktop tracker's buckets.
         {
           keywordId: "y_kw1",
           device: "mobile",
@@ -497,18 +503,63 @@ describe("getProjectTrend", () => {
       sinceDays: 30,
     });
 
-    expect(trend).toHaveLength(2);
-    const [dayOlder, dayNewer] = trend;
-    expect(Number(dayOlder.total)).toBe(3);
-    expect(Number(dayOlder.top1)).toBe(1);
-    expect(Number(dayOlder.top2to5)).toBe(1);
-    expect(Number(dayOlder.top6to10)).toBe(1);
-    expect(Number(dayOlder.pages)).toBe(3);
-    // g1's 3 tracked + y1's 2 tracked, not keywordsTotal × snapshot rows.
-    expect(Number(dayOlder.keywordsTotal)).toBe(5);
-    expect(Number(dayNewer.total)).toBe(1);
-    expect(Number(dayNewer.top2to5)).toBe(1);
-    expect(Number(dayNewer.pages)).toBe(1);
+    // One row per tracker per day — NOT summed across trackers: trackers run
+    // on different schedules, so summing only each day's runners would make
+    // day-over-day totals swing with the schedule instead of the rankings.
+    expect(trend).toHaveLength(3);
+    const googleOlder = trend.find(
+      (row) => row.configId === "cfg_g" && row.day === dayOf(daysAgo(2)),
+    )!;
+    const yandexOlder = trend.find(
+      (row) => row.configId === "cfg_y" && row.day === dayOf(daysAgo(2)),
+    )!;
+    const googleNewer = trend.find(
+      (row) => row.configId === "cfg_g" && row.day === dayOf(daysAgo(1)),
+    )!;
+    expect(googleOlder).toMatchObject({ searchEngine: "google" });
+    expect(Number(googleOlder.total)).toBe(2);
+    expect(Number(googleOlder.top1)).toBe(1);
+    expect(Number(googleOlder.top6to10)).toBe(1);
+    expect(Number(googleOlder.pages)).toBe(2);
+    expect(Number(googleOlder.keywordsTotal)).toBe(3);
+    expect(yandexOlder).toMatchObject({ searchEngine: "yandex" });
+    expect(Number(yandexOlder.total)).toBe(1);
+    expect(Number(yandexOlder.top2to5)).toBe(1);
+    expect(Number(yandexOlder.pages)).toBe(1);
+    expect(Number(yandexOlder.keywordsTotal)).toBe(2);
+    expect(Number(googleNewer.total)).toBe(1);
+    expect(Number(googleNewer.top2to5)).toBe(1);
+    expect(Number(googleNewer.pages)).toBe(1);
+  });
+
+  it("keeps a mobile-only tracker in a desktop view on its own device", async () => {
+    await seedProject("proj_1");
+    await seedConfig({ id: "cfg_g" });
+    await seedConfig({ id: "cfg_m", devices: "mobile" });
+
+    await seedTrendRun({
+      runId: "g1",
+      configId: "cfg_g",
+      startedAt: daysAgo(1),
+      snapshots: [{ keywordId: "g_kw1", position: 9 }],
+    });
+    await seedTrendRun({
+      runId: "m1",
+      configId: "cfg_m",
+      startedAt: daysAgo(1),
+      snapshots: [{ keywordId: "m_kw1", device: "mobile", position: 1 }],
+    });
+
+    const trend = await RankTrackingRepository.getProjectTrend({
+      projectId: "proj_1",
+      device: "desktop",
+      sinceDays: 30,
+    });
+
+    // The mobile-only tracker's top-1 must not vanish from a desktop view —
+    // that's how an aggregate read 0 while the engine's own view showed hits.
+    const mobile = trend.find((row) => row.configId === "cfg_m");
+    expect(Number(mobile?.top1)).toBe(1);
   });
 
   it("counts only the latest full run of a config per day", async () => {
@@ -649,6 +700,38 @@ describe("getProjectSummary", () => {
     expect(Number(summary.top6to10)).toBe(1); // kw1's new position, not its old 1
     expect(Number(summary.pages)).toBe(2);
     expect(Number(summary.keywordsTotal)).toBe(3);
+  });
+
+  it("counts a mobile-only tracker's keywords on its own device in a desktop view", async () => {
+    await seedProject("proj_1");
+    await seedConfig({ id: "cfg_g" });
+    await seedConfig({ id: "cfg_m", devices: "mobile" });
+    await seedKeyword("cfg_g", "g_kw1");
+    await seedKeyword("cfg_m", "m_kw1");
+
+    await seedTrendRun({
+      runId: "g1",
+      configId: "cfg_g",
+      startedAt: daysAgo(1),
+      snapshots: [{ keywordId: "g_kw1", position: 9 }],
+    });
+    await seedTrendRun({
+      runId: "m1",
+      configId: "cfg_m",
+      startedAt: daysAgo(1),
+      snapshots: [{ keywordId: "m_kw1", device: "mobile", position: 1 }],
+    });
+
+    const summary = await RankTrackingRepository.getProjectSummary({
+      projectId: "proj_1",
+      device: "desktop",
+    });
+
+    // The mobile-only tracker's #1 shows in the aggregate instead of the
+    // whole engine reading as zero.
+    expect(Number(summary.total)).toBe(2);
+    expect(Number(summary.top1)).toBe(1);
+    expect(Number(summary.keywordsTotal)).toBe(2);
   });
 
   it("ignores archived trackers' keywords and snapshots", async () => {

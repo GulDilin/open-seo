@@ -80,9 +80,14 @@ export function RankTrackingProjectOverview({
   const scopedConfigs = configs.filter(
     (config) => engineValue === ALL || config.searchEngine === engineValue,
   );
+  // The default follows what the project's trackers check — from ALL of them,
+  // not the engine-filtered subset, so switching engines never silently flips
+  // the device (and its data universe) under the user. A tracker that doesn't
+  // check the selected device still counts on the only device it checks — the
+  // server's effective-device rule handles that.
   const device =
     deviceOverride ??
-    (scopedConfigs.some((config) => config.devices !== "mobile")
+    (configs.some((config) => config.devices !== "mobile")
       ? "desktop"
       : "mobile");
   const markets = [

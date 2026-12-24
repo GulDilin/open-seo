@@ -1,4 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// The carry-forward builds the calendar day list from the clock — restored
+// after each test so unrelated suites keep the real time.
+afterEach(() => vi.useRealTimers());
 import type { z } from "zod";
 import { getRankVisibilitySnapshot } from "./rank-tracking";
 
@@ -31,6 +35,8 @@ const mocks = vi.hoisted(() => ({
       sinceDays: number;
     }) => Promise<
       Array<{
+        configId: string;
+        searchEngine: "google" | "yandex" | "baidu" | "bing";
         day: string;
         total: unknown;
         pages: unknown;
@@ -104,15 +110,37 @@ const projectId = "30535b8f-7b5b-4d82-8d97-2dc11184d3aa";
 const queriedDevices = () =>
   mocks.getProjectVisibilitySnapshot.mock.calls.map(([input]) => input.device);
 
+/** One carried-forward trend row of the mocked google tracker. */
+function trendRow(day: string) {
+  return {
+    day,
+    searchEngine: "google",
+    total: 4,
+    pages: 2,
+    top1: 1,
+    top2to5: 1,
+    top6to10: 2,
+    top11to50: 0,
+    notInTop50: 0,
+    notChecked: 1,
+    keywordsTotal: 5,
+  };
+}
+
 describe("getRankVisibilitySnapshot", () => {
   it("follows a mobile-only tracker, so its positions reach the dashboard card", async () => {
+    // The carry-forward builds the calendar day list from the clock — pin it.
+    vi.useFakeTimers({ now: new Date("2026-12-24T12:00:00.000Z") });
     mocks.getConfigsForProject.mockResolvedValue([{ devices: "mobile" }]);
     mocks.getProjectVisibilitySnapshot
       .mockResolvedValueOnce({ tracked: 2, top3: 1, top10: 2, top50: 2 })
       .mockResolvedValueOnce({ tracked: 1, top3: 0, top10: 1, top50: 1 });
-    // A string aggregate exercises the normalization on the way to the card.
+    // A string aggregate exercises the normalization on the way to the card;
+    // the run sits mid-window so the carry-forward fills the days after it.
     mocks.getProjectTrend.mockResolvedValueOnce([
       {
+        configId: "cfg_m",
+        searchEngine: "google",
         day: "2026-12-20",
         total: 4,
         pages: 2,
@@ -135,23 +163,19 @@ describe("getRankVisibilitySnapshot", () => {
       device: "mobile",
       sinceDays: 30,
     });
+    // trendDays(30) spans 2026-11-24..2026-12-24; the tracker's only run is
+    // 2026-12-20, so the series carries it through the last five days.
     expect(result).toEqual({
       sinceDays: 7,
       trendDays: 30,
       current: { tracked: 2, top3: 1, top10: 2, top50: 2 },
       previous: { tracked: 1, top3: 0, top10: 1, top50: 1 },
       trend: [
-        {
-          day: "2026-12-20",
-          total: 4,
-          pages: 2,
-          top1: 1,
-          top2to5: 1,
-          top6to10: 2,
-          top11to50: 0,
-          notInTop50: 0,
-          notChecked: 1,
-        },
+        trendRow("2026-12-20"),
+        trendRow("2026-12-21"),
+        trendRow("2026-12-22"),
+        trendRow("2026-12-23"),
+        trendRow("2026-12-24"),
       ],
     });
   });

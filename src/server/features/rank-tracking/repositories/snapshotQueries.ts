@@ -14,6 +14,8 @@ import {
   lte,
   max,
   min,
+  ne,
+  or,
   sql,
 } from "drizzle-orm";
 import { db } from "@/db";
@@ -270,17 +272,33 @@ type ProjectTrendFilters = {
 };
 
 /**
- * Cross-config keyword-position distribution per day, oldest first — the
- * project-level visibility chart. For each config only its latest full
- * (completed, non-subset) run of the day counts, so a re-run can't double a
- * day. Buckets are disjoint (1 / 2–5 / 6–10 / 11–50); positions past 50 or
- * null land in "not in top 50" (derived from total by the caller) and
- * `pages` counts distinct ranking URLs across the aggregated runs.
+ * Snapshot device filter for project-level aggregates: a tracker counts on
+ * the device the view asks for when the tracker checks that device, and on
+ * the only device it checks otherwise — a mobile-only tracker must not
+ * vanish from a desktop view, or the aggregate reads 0 while that engine's
+ * own view shows positions.
+ */
+function effectiveDeviceSnapshots(
+  devices: typeof rankTrackingConfigs.devices,
+  requested: "desktop" | "mobile",
+) {
+  return or(
+    and(eq(devices, "mobile"), eq(rankSnapshots.device, "mobile")),
+    and(ne(devices, "mobile"), eq(rankSnapshots.device, requested)),
+  );
+}
+
+/**
+ * One row per tracker per day: that tracker's latest full (completed,
+ * non-subset) run of the day with its buckets and engine — the raw material
+ * the callers fill forward (a tracker that didn't run keeps its previous
+ * run's state) and aggregate per engine or per day. Deliberately NOT summed
+ * across trackers here: trackers run on different schedules, so summing only
+ * each day's runners would make day-over-day totals swing with the schedule
+ * instead of the rankings.
  *
- * Two queries, not one: `keywordsTotal` is a per-run constant, so summing it
- * across a run's snapshot fan-out (one row per keyword) would multiply it by
- * the snapshot count. The buckets/pages aggregate snapshots; the totals
- * aggregate one row per run; this function merges them by day.
+ * `keywordsTotal` is safe in the group: one run per tracker per day, and the
+ * device filter picks at most one snapshot per keyword.
  */
 export async function getProjectTrend(
   input: {
@@ -337,17 +355,10 @@ export async function getProjectTrend(
     eq(rankCheckRuns.isSubsetRun, false),
   );
 
-  // One row per run: keywordsTotal without the snapshot fan-out.
-  const runsPerDay = await db
+  return db
     .select({
-      day: latestRuns.day,
-      keywordsTotal: rankCheckRuns.keywordsTotal,
-    })
-    .from(latestRuns)
-    .innerJoin(rankCheckRuns, matchedRun);
-
-  const bucketsPerDay = await db
-    .select({
+      configId: rankCheckRuns.configId,
+      searchEngine: rankTrackingConfigs.searchEngine,
       day: latestRuns.day,
       total: count(),
       top1: sql<number>`sum(case when ${rankSnapshots.position} = 1 then 1 else 0 end)`,
@@ -355,30 +366,28 @@ export async function getProjectTrend(
       top6to10: sql<number>`sum(case when ${rankSnapshots.position} between 6 and 10 then 1 else 0 end)`,
       top11to50: sql<number>`sum(case when ${rankSnapshots.position} between 11 and 50 then 1 else 0 end)`,
       pages: countDistinct(rankSnapshots.url),
+      keywordsTotal: rankCheckRuns.keywordsTotal,
     })
     .from(latestRuns)
     .innerJoin(rankCheckRuns, matchedRun)
     .innerJoin(
+      rankTrackingConfigs,
+      eq(rankTrackingConfigs.id, rankCheckRuns.configId),
+    )
+    .innerJoin(
       rankSnapshots,
       and(
         eq(rankSnapshots.runId, rankCheckRuns.id),
-        eq(rankSnapshots.device, input.device),
+        effectiveDeviceSnapshots(rankTrackingConfigs.devices, input.device),
       ),
     )
-    .groupBy(sql`day`)
+    .groupBy(
+      sql`day`,
+      rankCheckRuns.configId,
+      rankTrackingConfigs.searchEngine,
+      rankCheckRuns.keywordsTotal,
+    )
     .orderBy(sql`day`);
-
-  const keywordsTotalByDay = new Map<string, number>();
-  for (const row of runsPerDay) {
-    keywordsTotalByDay.set(
-      row.day,
-      (keywordsTotalByDay.get(row.day) ?? 0) + (row.keywordsTotal ?? 0),
-    );
-  }
-  return bucketsPerDay.map((row) => ({
-    ...row,
-    keywordsTotal: keywordsTotalByDay.get(row.day) ?? 0,
-  }));
 }
 
 /**
@@ -388,7 +397,10 @@ export async function getProjectTrend(
  * the numbers exist as soon as any check has run, independent of the chart's
  * history window. Unlike the trend, only ACTIVE configs count: archived
  * trackers keep their chart history but drop out of the current state, the
- * same universe the engine/market switches are built from.
+ * same universe the engine/market switches are built from. Each tracker
+ * counts on the requested device when it checks it, on its only device
+ * otherwise (see effectiveDeviceSnapshots), so an engine that doesn't check
+ * the requested device can't read as zero.
  */
 export async function getProjectSummary(
   input: {
@@ -436,18 +448,24 @@ export async function getProjectSummary(
     );
 
   // Latest-per-keyword via GROUP BY + self-join, the getSnapshotsForConfig
-  // idiom; the device is fixed in WHERE, so keywordId alone groups.
+  // idiom. The device condition routes through each tracker's own devices
+  // (see effectiveDeviceSnapshots), so the configs join in here and below.
   const latestPerKeyword = db
     .select({
       trackingKeywordId: rankSnapshots.trackingKeywordId,
       targetCheckedAt: max(rankSnapshots.checkedAt).as("target_checked_at"),
     })
     .from(rankSnapshots)
+    .innerJoin(rankCheckRuns, eq(rankSnapshots.runId, rankCheckRuns.id))
+    .innerJoin(
+      rankTrackingConfigs,
+      eq(rankCheckRuns.configId, rankTrackingConfigs.id),
+    )
     .where(
       and(
         inArray(rankSnapshots.runId, scopedRunIds),
         inArray(rankSnapshots.trackingKeywordId, scopedKeywordIds),
-        eq(rankSnapshots.device, input.device),
+        effectiveDeviceSnapshots(rankTrackingConfigs.devices, input.device),
       ),
     )
     .groupBy(rankSnapshots.trackingKeywordId)
@@ -463,6 +481,11 @@ export async function getProjectSummary(
       pages: countDistinct(rankSnapshots.url),
     })
     .from(rankSnapshots)
+    .innerJoin(rankCheckRuns, eq(rankSnapshots.runId, rankCheckRuns.id))
+    .innerJoin(
+      rankTrackingConfigs,
+      eq(rankCheckRuns.configId, rankTrackingConfigs.id),
+    )
     .innerJoin(
       latestPerKeyword,
       and(
@@ -474,7 +497,7 @@ export async function getProjectSummary(
       and(
         inArray(rankSnapshots.runId, scopedRunIds),
         inArray(rankSnapshots.trackingKeywordId, scopedKeywordIds),
-        eq(rankSnapshots.device, input.device),
+        effectiveDeviceSnapshots(rankTrackingConfigs.devices, input.device),
       ),
     );
 
