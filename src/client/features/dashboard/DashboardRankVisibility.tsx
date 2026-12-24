@@ -1,25 +1,93 @@
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
+import { Area, AreaChart, XAxis, YAxis } from "recharts";
 import { CardShell } from "@/client/components/CardShell";
-import type { ChartConfig } from "@/client/components/ui/chart";
+import {
+  ChartContainer,
+  ChartTooltip,
+  ChartTooltipContent,
+  type ChartConfig,
+} from "@/client/components/ui/chart";
 import { Skeleton } from "@/client/components/ui/skeleton";
 import { moreDetailsClass } from "@/client/features/dashboard/cardParts";
+import { MetricRow } from "@/client/features/dashboard/DashboardMetrics";
 import {
-  MetricRow,
-  TrendChart,
-} from "@/client/features/dashboard/DashboardMetrics";
-import {
-  rankVisibilityEngineChart,
+  rankVisibilityEngineTrends,
   rankVisibilityMetrics,
 } from "@/client/features/dashboard/rankVisibility";
+import { RANK_VISIBILITY_BUCKETS } from "@/client/features/rank-tracking/RankVisibilityChart";
+import { formatDayLabel } from "@/client/lib/day-label";
 import { getRankVisibilitySnapshot } from "@/serverFunctions/rank-tracking";
+
+const bucketChartConfig: ChartConfig = Object.fromEntries(
+  RANK_VISIBILITY_BUCKETS.map((bucket) => [
+    bucket.key,
+    { label: bucket.label, color: bucket.color },
+  ]),
+);
+
+/** One engine's compact position distribution: the same stacked buckets the
+ *  rank-tracking page charts, shrunk for the card — no axes, no toggles, the
+ *  exact values live in the tooltip. */
+function EngineVisibilityChart({
+  points,
+}: {
+  points: Array<{
+    day: string;
+    top1: number;
+    top2to5: number;
+    top6to10: number;
+    top11to50: number;
+  }>;
+}) {
+  return (
+    <ChartContainer config={bucketChartConfig} className="h-28 w-full">
+      <AreaChart
+        data={points.map((point) => ({
+          date: point.day,
+          top1: point.top1,
+          top2to5: point.top2to5,
+          top6to10: point.top6to10,
+          top11to50: point.top11to50,
+        }))}
+        margin={{ top: 4, right: 2, bottom: 0, left: 2 }}
+      >
+        <XAxis dataKey="date" hide />
+        <YAxis hide domain={[0, "auto"]} />
+        <ChartTooltip
+          content={
+            <ChartTooltipContent
+              labelFormatter={(label: unknown) =>
+                typeof label === "string" ? formatDayLabel(label) : ""
+              }
+            />
+          }
+        />
+        {RANK_VISIBILITY_BUCKETS.map((bucket) => (
+          <Area
+            key={bucket.key}
+            type="monotone"
+            dataKey={bucket.key}
+            stackId="positions"
+            stroke={`var(--color-${bucket.key})`}
+            fill={`var(--color-${bucket.key})`}
+            fillOpacity={0.7}
+            isAnimationActive={false}
+          />
+        ))}
+      </AreaChart>
+    </ChartContainer>
+  );
+}
 
 /** The project's own "keywords in top" card on the dashboard Overview: how
  *  many tracked keywords rank in the top 3, 10 and 50 (the device follows
  *  the active trackers), how each bucket moved since the previous window,
- *  and a small trend chart with one top-10 line per search engine. First-party
- *  data, so the card always renders and degrades itself — no tracked keywords
- *  yet shows the setup pitch, a failed query the error text. */
+ *  and one compact position-distribution chart per search engine — the same
+ *  stacked bands the rank-tracking page charts, each sampled at its own
+ *  engine's check frequency. First-party data, so the card always renders and
+ *  degrades itself — no tracked keywords yet shows the setup pitch, a failed
+ *  query the error text. */
 export function DashboardRankVisibility({ projectId }: { projectId: string }) {
   const query = useQuery({
     queryKey: ["rankVisibility", projectId],
@@ -27,15 +95,12 @@ export function DashboardRankVisibility({ projectId }: { projectId: string }) {
     staleTime: 10 * 60_000,
   });
   const data = query.data;
-  const chart = data
-    ? rankVisibilityEngineChart(data.trend)
-    : { series: [], data: [] as Array<Record<string, string | number>> };
-  const trendChartConfig = Object.fromEntries(
-    chart.series.map((line) => [
-      line.key,
-      { label: line.label, color: line.color },
-    ]),
-  ) as ChartConfig;
+  const engineTrends = data ? rankVisibilityEngineTrends(data.trend) : [];
+  // A one-point chart draws nothing, so an engine's chart waits for its
+  // second check.
+  const chartedEngines = engineTrends.filter(
+    (engine) => engine.points.length >= 2,
+  );
   return (
     <CardShell
       title="Rank tracking"
@@ -82,31 +147,32 @@ export function DashboardRankVisibility({ projectId }: { projectId: string }) {
           <MetricRow
             metrics={rankVisibilityMetrics(data.current, data.previous)}
           />
-          {/* Weekly checks mean a month can hold a single point — a one-point
-              line draws nothing, so the chart waits for two. */}
-          {chart.data.length >= 2 ? (
+          {chartedEngines.length > 0 ? (
             <>
-              <TrendChart config={trendChartConfig} data={chart.data} />
-              {chart.series.length > 1 ? (
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  {chart.series.map((line) => (
-                    <span
-                      key={line.key}
-                      className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"
-                    >
-                      <span
-                        aria-hidden
-                        className="size-2 rounded-sm"
-                        style={{ backgroundColor: line.color }}
-                      />
-                      {line.label}
-                    </span>
-                  ))}
+              {chartedEngines.map((engine) => (
+                <div key={engine.searchEngine} className="space-y-1">
+                  <p className="text-xs font-medium">{engine.label}</p>
+                  <EngineVisibilityChart points={engine.points} />
                 </div>
-              ) : null}
+              ))}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                {RANK_VISIBILITY_BUCKETS.map((bucket) => (
+                  <span
+                    key={bucket.key}
+                    className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"
+                  >
+                    <span
+                      aria-hidden
+                      className="size-2 rounded-sm"
+                      style={{ backgroundColor: bucket.color }}
+                    />
+                    {bucket.label}
+                  </span>
+                ))}
+              </div>
               <p className="text-xs text-muted-foreground">
-                Keywords in the top 10 per engine over the last {data.trendDays}{" "}
-                days.
+                Tracked keywords per top band, per engine — last{" "}
+                {data.trendDays} days.
               </p>
             </>
           ) : (

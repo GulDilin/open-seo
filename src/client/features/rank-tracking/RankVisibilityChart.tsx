@@ -24,7 +24,9 @@ import {
 
 // The trend points also carry notInTop50 and notChecked, but only the ranked
 // buckets are plotted: the unranked remainder drowned out the visible trend.
-const BUCKETS = [
+// Shared so other views (the dashboard card's per-engine mini charts) draw
+// the same bands in the same colors.
+export const RANK_VISIBILITY_BUCKETS = [
   { key: "top1", label: "Top 1", color: "#15803d" },
   { key: "top2to5", label: "2–5", color: "#16a34a" },
   { key: "top6to10", label: "6–10", color: "#2563eb" },
@@ -32,7 +34,10 @@ const BUCKETS = [
 ] as const;
 
 const chartConfig: ChartConfig = Object.fromEntries(
-  BUCKETS.map((b) => [b.key, { label: b.label, color: b.color }]),
+  RANK_VISIBILITY_BUCKETS.map((b) => [
+    b.key,
+    { label: b.label, color: b.color },
+  ]),
 );
 
 /** Stacked keyword-visibility chart: one row per day of the given trend, with
@@ -48,7 +53,8 @@ export function RankVisibilityChart({
     setHidden((prev) => {
       // Keep one series on, or the chart would be empty (same guard as
       // SearchPerformanceChart).
-      if (!prev.has(key) && prev.size === BUCKETS.length - 1) return prev;
+      if (!prev.has(key) && prev.size === RANK_VISIBILITY_BUCKETS.length - 1)
+        return prev;
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
@@ -80,7 +86,7 @@ export function RankVisibilityChart({
           <ChartTooltip
             content={<ChartTooltipContent labelFormatter={formatDateLabel} />}
           />
-          {BUCKETS.map((b) => (
+          {RANK_VISIBILITY_BUCKETS.map((b) => (
             <Area
               key={b.key}
               type="monotone"
@@ -96,7 +102,7 @@ export function RankVisibilityChart({
         </AreaChart>
       </ChartContainer>
       <div className="flex flex-wrap items-center justify-center gap-4 pt-3">
-        {BUCKETS.map((b) => {
+        {RANK_VISIBILITY_BUCKETS.map((b) => {
           const isHidden = hidden.has(b.key);
           return (
             <button

@@ -1,8 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-
-// The carry-forward builds the calendar day list from the clock — restored
-// after each test so unrelated suites keep the real time.
-afterEach(() => vi.useRealTimers());
+import { describe, expect, it, vi } from "vitest";
 import type { z } from "zod";
 import { getRankVisibilitySnapshot } from "./rank-tracking";
 
@@ -129,14 +125,11 @@ function trendRow(day: string) {
 
 describe("getRankVisibilitySnapshot", () => {
   it("follows a mobile-only tracker, so its positions reach the dashboard card", async () => {
-    // The carry-forward builds the calendar day list from the clock — pin it.
-    vi.useFakeTimers({ now: new Date("2026-12-24T12:00:00.000Z") });
     mocks.getConfigsForProject.mockResolvedValue([{ devices: "mobile" }]);
     mocks.getProjectVisibilitySnapshot
       .mockResolvedValueOnce({ tracked: 2, top3: 1, top10: 2, top50: 2 })
       .mockResolvedValueOnce({ tracked: 1, top3: 0, top10: 1, top50: 1 });
-    // A string aggregate exercises the normalization on the way to the card;
-    // the run sits mid-window so the carry-forward fills the days after it.
+    // A string aggregate exercises the normalization on the way to the card.
     mocks.getProjectTrend.mockResolvedValueOnce([
       {
         configId: "cfg_m",
@@ -163,20 +156,14 @@ describe("getRankVisibilitySnapshot", () => {
       device: "mobile",
       sinceDays: 30,
     });
-    // trendDays(30) spans 2026-11-24..2026-12-24; the tracker's only run is
-    // 2026-12-20, so the series carries it through the last five days.
+    // The tracker's only run is 2026-12-20 — the series is that one check
+    // day, sampled at the engine's own frequency.
     expect(result).toEqual({
       sinceDays: 7,
       trendDays: 30,
       current: { tracked: 2, top3: 1, top10: 2, top50: 2 },
       previous: { tracked: 1, top3: 0, top10: 1, top50: 1 },
-      trend: [
-        trendRow("2026-12-20"),
-        trendRow("2026-12-21"),
-        trendRow("2026-12-22"),
-        trendRow("2026-12-23"),
-        trendRow("2026-12-24"),
-      ],
+      trend: [trendRow("2026-12-20")],
     });
   });
 

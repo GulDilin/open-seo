@@ -33,32 +33,36 @@ export function rankVisibilityMetrics(
   }));
 }
 
-/** The rank visibility card's trend chart: one line per search engine, each
- *  tracking how many of that engine's tracked keywords sat in the top 10 that
- *  day (cumulative — the disjoint buckets summed; a cumulative top 3 can't be
- *  rebuilt from them). Engines appear in the order their data starts, colors
- *  follow the chart token order, and an engine's line simply starts at its
- *  first check day. */
-export function rankVisibilityEngineChart(points: RankEngineDaySummary[]): {
-  series: Array<{ key: SearchEngine; label: string; color: string }>;
-  data: Array<Record<string, string | number>>;
-} {
-  const series: Array<{ key: SearchEngine; label: string; color: string }> = [];
-  const data: Array<Record<string, string | number>> = [];
+/** The rank visibility card's per-engine trend charts: each engine's
+ *  carried-forward days grouped under its label, engines in the order their
+ *  data starts. The server builds each engine's series on that engine's own
+ *  check-day grid, so a weekly engine charts weekly points and a daily one
+ *  daily — the charts follow each engine's data frequency. */
+export function rankVisibilityEngineTrends(
+  points: RankEngineDaySummary[],
+): Array<{
+  searchEngine: SearchEngine;
+  label: string;
+  points: RankEngineDaySummary[];
+}> {
+  const engines: Array<{
+    searchEngine: SearchEngine;
+    label: string;
+    points: RankEngineDaySummary[];
+  }> = [];
+  const byEngine = new Map<SearchEngine, RankEngineDaySummary[]>();
   for (const point of points) {
-    let row = data[data.length - 1];
-    if (!row || row.date !== point.day) {
-      row = { date: point.day };
-      data.push(row);
-    }
-    if (!series.some((line) => line.key === point.searchEngine)) {
-      series.push({
-        key: point.searchEngine,
+    let enginePoints = byEngine.get(point.searchEngine);
+    if (!enginePoints) {
+      enginePoints = [];
+      byEngine.set(point.searchEngine, enginePoints);
+      engines.push({
+        searchEngine: point.searchEngine,
         label: SEARCH_ENGINE_LABELS[point.searchEngine],
-        color: `var(--chart-${series.length + 1})`,
+        points: enginePoints,
       });
     }
-    row[point.searchEngine] = point.top1 + point.top2to5 + point.top6to10;
+    enginePoints.push(point);
   }
-  return { series, data };
+  return engines;
 }

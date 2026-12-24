@@ -925,6 +925,37 @@ describe("getProjectVisibilitySnapshot", () => {
     expect(snapshot).toEqual({ tracked: 1, top3: 0, top10: 1, top50: 1 });
   });
 
+  it("counts a mobile-only tracker's keywords on its own device", async () => {
+    await seedProject("proj_1");
+    await seedConfig({ id: "cfg_g" });
+    await seedConfig({ id: "cfg_m", devices: "mobile" });
+    await seedKeyword("cfg_g", "g_kw1");
+    await seedKeyword("cfg_m", "m_kw1");
+
+    await seedTrendRun({
+      runId: "g1",
+      configId: "cfg_g",
+      startedAt: daysAgo(1),
+      snapshots: [{ keywordId: "g_kw1", position: 9 }],
+    });
+    await seedTrendRun({
+      runId: "m1",
+      configId: "cfg_m",
+      startedAt: daysAgo(1),
+      snapshots: [{ keywordId: "m_kw1", device: "mobile", position: 1 }],
+    });
+
+    const snapshot = await RankTrackingRepository.getProjectVisibilitySnapshot({
+      projectId: "proj_1",
+      device: "desktop",
+    });
+
+    // The mobile-only tracker's #1 joins the card's totals — the same rule
+    // the card's per-engine chart already follows. Google's #9 is in the
+    // top 10 and 50 too.
+    expect(snapshot).toEqual({ tracked: 2, top3: 1, top10: 2, top50: 2 });
+  });
+
   it("keeps a not-found (null position) keyword tracked but out of every bucket", async () => {
     await seedProject("proj_1");
     await seedConfig({ id: "cfg_a" });

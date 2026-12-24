@@ -8,8 +8,8 @@ import { RankTrackingKeywordService } from "@/server/features/rank-tracking/serv
 import { PanelKeywordSuggestions } from "@/server/features/rank-tracking/services/panelKeywordSuggestions";
 import {
   buildProjectTrendSeries,
+  buildProjectTrendSeriesByEngine,
   sumProjectTrendPerDay,
-  trendDays,
 } from "@/server/features/rank-tracking/services/projectTrendSeries";
 import { getLatestResults } from "@/server/features/rank-tracking/services/rankTrackingResults";
 import { AppError, asAppError } from "@/server/lib/errors";
@@ -427,11 +427,12 @@ export const getRankPositionMatrix = createServerFn({ method: "POST" })
 // The trend/summary point shapes live in shared (the domain overview's
 // tracker summary renders them too).
 
-/** The project-level visibility chart: one row per day, every in-scope
- *  tracker carried forward from its latest full run on or before that day and
- *  summed across engines (engine/market filters). The carry-forward keeps a
- *  weekly tracker in the days it didn't run, so the totals move with the
- *  rankings, not with the check schedule. */
+/** The project-level visibility chart: one row per check day — the union of
+ *  the in-scope trackers' run days — with every tracker carried forward from
+ *  its latest full run on or before that day and summed across engines
+ *  (engine/market filters). Sampling follows the data's own frequency, and
+ *  the carry-forward keeps a slower tracker from vanishing between its
+ *  checks, so the totals move with the rankings, not with the schedule. */
 export const getRankProjectTrend = createServerFn({ method: "POST" })
   .middleware(requireProjectContext)
   .validator(getProjectTrendSchema)
@@ -451,9 +452,10 @@ export const getRankProjectTrend = createServerFn({ method: "POST" })
             }
           : undefined,
     });
-    return sumProjectTrendPerDay(
-      buildProjectTrendSeries(rows, trendDays(data.sinceDays)),
-    );
+    // The series samples on the union of the in-scope trackers' check days —
+    // the chart follows the data's own frequency, and each point aggregates
+    // every tracker's latest known state.
+    return sumProjectTrendPerDay(buildProjectTrendSeries(rows));
   });
 
 /** Current-state numbers for the overview tiles: every keyword's latest
@@ -485,14 +487,15 @@ const getRankVisibilitySnapshotSchema = z.object({
 });
 
 /** The dashboard's "keywords in top" panel: the current cumulative buckets,
- *  the state `sinceDays` ago for the delta, and the per-engine daily trend
- *  over `trendDays` for the card's small chart — each tracker carried forward
- *  from its latest full run, so a tracker that checks weekly still shows on
- *  the days it didn't run. The device follows the active trackers — desktop
- *  while any of them checks it, mobile only when every tracker is mobile-only
- *  — with a mobile-only tracker kept on its own device, so the card can't sit
- *  on an empty device view while its trackers hold positions. The engine/
- *  market switches belong to the rank-tracking page, not this panel. */
+ *  the state `sinceDays` ago for the delta, and the per-engine trend for the
+ *  card's small charts — each engine sampled on its own check days, its
+ *  trackers carried forward within the engine so a slower tracker doesn't
+ *  swing the engine's totals. The device follows the active trackers —
+ *  desktop while any of them checks it, mobile only when every tracker is
+ *  mobile-only — with a mobile-only tracker kept on its own device, so the
+ *  card can't sit on an empty device view while its trackers hold positions.
+ *  The engine/market switches belong to the rank-tracking page, not this
+ *  panel. */
 export const getRankVisibilitySnapshot = createServerFn({ method: "POST" })
   .middleware(requireProjectContext)
   .validator(getRankVisibilitySnapshotSchema)
@@ -517,8 +520,8 @@ export const getRankVisibilitySnapshot = createServerFn({ method: "POST" })
         // The state as of the cutoff: only snapshots strictly before it count.
         asOf: new Date(Date.now() - data.sinceDays * 86_400_000).toISOString(),
       }),
-      // The raw per-tracker trend rows; each tracker carries its latest full
-      // run forward, so the card's chart reads steady day over day.
+      // The raw per-tracker trend rows; each engine's series is built on its
+      // own check days, so the card's charts follow each engine's frequency.
       RankTrackingRepository.getProjectTrend({
         projectId: context.projectId,
         device,
@@ -531,7 +534,7 @@ export const getRankVisibilitySnapshot = createServerFn({ method: "POST" })
       current,
       // Nothing was checked at the cutoff yet — the UI renders a dash.
       previous: previous.tracked === 0 ? null : previous,
-      trend: buildProjectTrendSeries(runs, trendDays(data.trendDays)),
+      trend: buildProjectTrendSeriesByEngine(runs),
     };
   });
 

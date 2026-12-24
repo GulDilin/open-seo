@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   buildProjectTrendSeries,
+  buildProjectTrendSeriesByEngine,
   sumProjectTrendPerDay,
-  trendDays,
   type ProjectTrendRunDay,
 } from "./projectTrendSeries";
 
@@ -34,77 +34,68 @@ function runDay(input: {
   };
 }
 
-describe("trendDays", () => {
-  it("covers the cutoff's own day through today, oldest first", () => {
-    expect(trendDays(3, new Date("2026-12-24T12:00:00Z"))).toEqual([
-      "2026-12-21",
-      "2026-12-22",
-      "2026-12-23",
-      "2026-12-24",
-    ]);
-  });
-});
-
 describe("buildProjectTrendSeries", () => {
-  const days = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"];
-
-  it("carries a tracker's last run through the days it didn't run", () => {
-    const series = buildProjectTrendSeries(
-      [
-        runDay({
-          configId: "c1",
-          day: "2026-12-01",
-          top1: 2,
-          keywordsTotal: 5,
-        }),
-      ],
-      days,
-    );
-    // One row per day from the tracker's first run to the window's end.
-    expect(series).toHaveLength(4);
-    expect(series.map((row) => row.day)).toEqual(days);
-    for (const row of series) {
-      expect(row.total).toBe(2);
-      expect(row.notChecked).toBe(3);
-    }
+  it("samples on the check-day grid, not every calendar day", () => {
+    const series = buildProjectTrendSeries([
+      runDay({ configId: "c1", day: "2026-12-01", top1: 2, keywordsTotal: 5 }),
+      runDay({ configId: "c1", day: "2026-12-08", top1: 3, keywordsTotal: 5 }),
+    ]);
+    // Two checks → two points; the week between them is not padded with
+    // carried-forward copies.
+    expect(series.map((row) => row.day)).toEqual(["2026-12-01", "2026-12-08"]);
+    expect(series.map((row) => row.top1)).toEqual([2, 3]);
   });
 
-  it("starts a tracker at its first run day and sums engines separately", () => {
-    const series = buildProjectTrendSeries(
-      [
-        runDay({ configId: "g", day: "2026-12-01", top1: 1 }),
-        runDay({
-          configId: "y",
-          searchEngine: "yandex",
-          day: "2026-12-03",
-          top1: 2,
-        }),
-      ],
-      days,
-    );
-    // The yandex tracker's first run is 2026-12-03 — nothing before it.
-    expect(series.filter((row) => row.searchEngine === "yandex")).toHaveLength(
-      2,
-    );
-    expect(series.find((row) => row.day === "2026-12-02")?.top1).toBe(1);
+  it("carries a tracker's last state onto the days other trackers ran", () => {
+    const series = buildProjectTrendSeries([
+      runDay({ configId: "g", day: "2026-12-01", top1: 2, keywordsTotal: 5 }),
+      runDay({
+        configId: "y",
+        searchEngine: "yandex",
+        day: "2026-12-03",
+        top1: 4,
+        keywordsTotal: 6,
+      }),
+    ]);
+    // The grid is the union of both trackers' check days: on yandex's check
+    // day, google's last known state counts too — no engine vanishes.
+    expect(series).toHaveLength(3);
+    expect(series.find((row) => row.day === "2026-12-01")).toMatchObject({
+      searchEngine: "google",
+      top1: 2,
+      notChecked: 3,
+    });
     expect(
       series.find(
         (row) => row.day === "2026-12-03" && row.searchEngine === "yandex",
-      )?.top1,
-    ).toBe(2);
+      ),
+    ).toMatchObject({ top1: 4, notChecked: 2 });
+    expect(
+      series.find(
+        (row) => row.day === "2026-12-03" && row.searchEngine === "google",
+      ),
+    ).toMatchObject({ top1: 2, notChecked: 3 });
   });
 
   it("keeps the newest run of a tracker once a newer one exists", () => {
-    const series = buildProjectTrendSeries(
-      [
-        runDay({ configId: "c1", day: "2026-12-01", top1: 3 }),
-        runDay({ configId: "c1", day: "2026-12-03", top1: 1, top2to5: 1 }),
-      ],
-      days,
-    );
-    expect(series.find((row) => row.day === "2026-12-02")?.top1).toBe(3);
-    expect(series.find((row) => row.day === "2026-12-03")?.top1).toBe(1);
-    expect(series.find((row) => row.day === "2026-12-04")?.top1).toBe(1);
+    const series = buildProjectTrendSeries([
+      runDay({ configId: "c1", day: "2026-12-01", top1: 3 }),
+      runDay({ configId: "c1", day: "2026-12-03", top1: 1, top2to5: 1 }),
+      runDay({ configId: "c2", day: "2026-12-02", top1: 1 }),
+    ]);
+    // The grid is 12-01/02/03. Both trackers are google: on 12-02 c1 carries
+    // its 12-01 state beside c2's fresh run, and on 12-03 c1's new run
+    // replaces it while c2 carries.
+    expect(
+      series.find(
+        (row) => row.day === "2026-12-02" && row.searchEngine === "google",
+      )?.top1,
+    ).toBe(4);
+    expect(
+      series.find(
+        (row) => row.day === "2026-12-03" && row.searchEngine === "google",
+      )?.top1,
+    ).toBe(2);
   });
 
   it("normalizes string aggregates the SQLite driver returns", () => {
@@ -123,32 +114,67 @@ describe("buildProjectTrendSeries", () => {
       top11to50: "0",
       keywordsTotal: "5",
     };
-    const series = buildProjectTrendSeries([rawRow], ["2026-12-01"]);
+    const series = buildProjectTrendSeries([rawRow]);
     expect(series[0]).toMatchObject({ total: 4, top1: 1, notChecked: 1 });
+  });
+});
+
+describe("buildProjectTrendSeriesByEngine", () => {
+  it("samples each engine on its own check days", () => {
+    const series = buildProjectTrendSeriesByEngine([
+      runDay({ configId: "g", day: "2026-12-01", top1: 1 }),
+      runDay({ configId: "g", day: "2026-12-08", top1: 2 }),
+      runDay({
+        configId: "y",
+        searchEngine: "yandex",
+        day: "2026-12-03",
+        top1: 4,
+      }),
+    ]);
+    const googleDays = series
+      .filter((row) => row.searchEngine === "google")
+      .map((row) => row.day);
+    const yandexDays = series
+      .filter((row) => row.searchEngine === "yandex")
+      .map((row) => row.day);
+    // Google's weekly points stay weekly; yandex's own day is its own.
+    expect(googleDays).toEqual(["2026-12-01", "2026-12-08"]);
+    expect(yandexDays).toEqual(["2026-12-03"]);
+    // Engines ordered by their first data day.
+    expect(series[0].searchEngine).toBe("google");
+  });
+
+  it("carries a slower tracker within its engine onto the engine's grid", () => {
+    const series = buildProjectTrendSeriesByEngine([
+      runDay({ configId: "g_us", day: "2026-12-01", top1: 2 }),
+      runDay({ configId: "g_de", day: "2026-12-03", top1: 5 }),
+    ]);
+    // Both are google trackers: the DE run's day joins the grid, and the US
+    // tracker's last state counts there too — no swing between the days.
+    expect(series.map((row) => row.day)).toEqual(["2026-12-01", "2026-12-03"]);
+    expect(series.find((row) => row.day === "2026-12-03")?.top1).toBe(7);
+    expect(series.find((row) => row.day === "2026-12-01")?.top1).toBe(2);
   });
 });
 
 describe("sumProjectTrendPerDay", () => {
   it("sums the engines' carried states into per-day totals", () => {
-    const series = buildProjectTrendSeries(
-      [
-        runDay({
-          configId: "g",
-          day: "2026-12-01",
-          top1: 1,
-          top2to5: 1,
-          keywordsTotal: 4,
-        }),
-        runDay({
-          configId: "y",
-          searchEngine: "yandex",
-          day: "2026-12-01",
-          top1: 2,
-          keywordsTotal: 3,
-        }),
-      ],
-      ["2026-12-01"],
-    );
+    const series = buildProjectTrendSeries([
+      runDay({
+        configId: "g",
+        day: "2026-12-01",
+        top1: 1,
+        top2to5: 1,
+        keywordsTotal: 4,
+      }),
+      runDay({
+        configId: "y",
+        searchEngine: "yandex",
+        day: "2026-12-01",
+        top1: 2,
+        keywordsTotal: 3,
+      }),
+    ]);
     expect(sumProjectTrendPerDay(series)).toEqual([
       {
         day: "2026-12-01",

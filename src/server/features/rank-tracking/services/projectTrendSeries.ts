@@ -14,9 +14,6 @@ export interface ProjectTrendRunDay {
   configId: string;
   searchEngine: SearchEngine;
   day: string;
-  // The SQL aggregates are typed numbers by drizzle but arrive as strings
-  // from the SQLite driver — typed unknown and normalized via toCount, the
-  // same contract as toSummaryPoint's input.
   total: unknown;
   pages: unknown;
   top1: unknown;
@@ -48,35 +45,9 @@ function zeroBuckets(): DayBuckets {
   };
 }
 
-/** The calendar days (UTC YYYY-MM-DD) a `sinceDays` trend covers: the
- *  window's first day — one day behind the run query's cutoff instant, so a
- *  run inside the cutoff's own day is never dropped — through today. */
-export function trendDays(sinceDays: number, now: Date = new Date()): string[] {
-  const days: string[] = [];
-  for (let offset = sinceDays; offset >= 0; offset--) {
-    days.push(
-      new Date(now.getTime() - offset * 86_400_000).toISOString().slice(0, 10),
-    );
-  }
-  return days;
-}
-
-/**
- * Fill forward: each tracker's latest full run on or before a day stands for
- * that day, so a tracker that checks weekly keeps contributing its last known
- * state on the days it didn't run — day-over-day totals then compare the same
- * trackers' states instead of whichever trackers happened to run. Days before
- * a tracker's first run in the window contribute nothing for it (it wasn't
- * tracking yet), and a tracker carries its last state to the window's end
- * even if it stops running.
- *
- * Output: one row per day per engine that has any state that day, the
- * engine's trackers' buckets summed.
- */
-export function buildProjectTrendSeries(
+function groupRunsByConfig(
   rows: ProjectTrendRunDay[],
-  days: string[],
-): RankEngineDaySummary[] {
+): Map<string, ProjectTrendRunDay[]> {
   const runsByConfig = new Map<string, ProjectTrendRunDay[]>();
   for (const row of rows) {
     const runs = runsByConfig.get(row.configId);
@@ -86,7 +57,25 @@ export function buildProjectTrendSeries(
   for (const runs of runsByConfig.values()) {
     runs.sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
   }
+  return runsByConfig;
+}
 
+/** The days a trend series is sampled on: the sorted unique check days of the
+ *  in-scope trackers. The chart follows the data's own frequency instead of
+ *  padding every calendar day with a carried-forward copy of the last check. */
+function trendGrid(rows: ProjectTrendRunDay[]): string[] {
+  const days = new Set<string>();
+  for (const row of rows) days.add(row.day);
+  return sortBy([...days], (day) => day);
+}
+
+/** Carry each tracker's latest full run on or before a grid day forward to
+ *  that day, and sum per engine. Days before a tracker's first run contribute
+ *  nothing for it; a tracker that stops running keeps its last state. */
+function fillForwardByEngine(
+  runsByConfig: Map<string, ProjectTrendRunDay[]>,
+  days: string[],
+): RankEngineDaySummary[] {
   // Per-config cursor into its sorted runs — days ascend, so each cursor only
   // moves forward across the whole window.
   const cursors = new Map<string, number>();
@@ -117,6 +106,53 @@ export function buildProjectTrendSeries(
         keywordsTotal: acc.keywordsTotal,
       });
     }
+  }
+  return series;
+}
+
+/**
+ * The cross-engine visibility series: every in-scope tracker carried forward
+ * onto the shared grid of all check days. The carry-forward keeps a slower
+ * tracker from vanishing between its checks — at any check moment, every
+ * tracker contributes its latest known state — so the day-over-day totals
+ * compare the same trackers instead of whichever trackers happened to run,
+ * while the sampling still follows the data's own frequency.
+ */
+export function buildProjectTrendSeries(
+  rows: ProjectTrendRunDay[],
+): RankEngineDaySummary[] {
+  return fillForwardByEngine(groupRunsByConfig(rows), trendGrid(rows));
+}
+
+/**
+ * Per-engine series, each on that engine's own check-day grid: a weekly
+ * engine charts weekly points, a daily one daily — the chart's density
+ * follows the data's frequency. Within an engine its trackers still carry
+ * forward onto the engine's shared grid, so a US-weekly + DE-monthly pair
+ * must not swing the engine's totals.
+ */
+export function buildProjectTrendSeriesByEngine(
+  rows: ProjectTrendRunDay[],
+): RankEngineDaySummary[] {
+  const rowsByEngine = new Map<SearchEngine, ProjectTrendRunDay[]>();
+  for (const row of rows) {
+    const engineRows = rowsByEngine.get(row.searchEngine);
+    if (engineRows) engineRows.push(row);
+    else rowsByEngine.set(row.searchEngine, [row]);
+  }
+  const series: RankEngineDaySummary[] = [];
+  // Engines ordered by their first data day, so the card lists them in the
+  // order they started tracking.
+  for (const engineRows of sortBy(
+    [...rowsByEngine.values()],
+    (perEngine) => perEngine[0].day,
+  )) {
+    series.push(
+      ...fillForwardByEngine(
+        groupRunsByConfig(engineRows),
+        trendGrid(engineRows),
+      ),
+    );
   }
   return series;
 }

@@ -519,7 +519,10 @@ export async function getProjectSummary(
  * `asOf` only snapshots STRICTLY before the cutoff count, so the same query
  * returns the state as of that moment — the "previous" side of the panel's
  * delta. `tracked` counts keywords with a snapshot in scope; a null position
- * ("not found in the depth") keeps a keyword tracked but in no bucket.
+ * ("not found in the depth") keeps a keyword tracked but in no bucket. Each
+ * tracker counts on the requested device when it checks it, on its only
+ * device otherwise (see effectiveDeviceSnapshots), so the card's totals match
+ * its per-engine charts.
  */
 export async function getProjectVisibilitySnapshot(input: {
   projectId: string;
@@ -561,7 +564,6 @@ export async function getProjectVisibilitySnapshot(input: {
   const snapshotScope = and(
     inArray(rankSnapshots.runId, scopedRunIds),
     inArray(rankSnapshots.trackingKeywordId, scopedKeywordIds),
-    eq(rankSnapshots.device, input.device),
     input.asOf
       ? lt(
           rankSnapshots.checkedAt,
@@ -571,14 +573,25 @@ export async function getProjectVisibilitySnapshot(input: {
   );
 
   // Latest-per-keyword via GROUP BY + self-join, the getProjectSummary
-  // idiom; the device is fixed in WHERE, so keywordId alone groups.
+  // idiom. The device condition routes through each tracker's own devices
+  // (see effectiveDeviceSnapshots), so the configs join in here and below.
   const latestPerKeyword = db
     .select({
       trackingKeywordId: rankSnapshots.trackingKeywordId,
       targetCheckedAt: max(rankSnapshots.checkedAt).as("target_checked_at"),
     })
     .from(rankSnapshots)
-    .where(snapshotScope)
+    .innerJoin(rankCheckRuns, eq(rankSnapshots.runId, rankCheckRuns.id))
+    .innerJoin(
+      rankTrackingConfigs,
+      eq(rankCheckRuns.configId, rankTrackingConfigs.id),
+    )
+    .where(
+      and(
+        snapshotScope,
+        effectiveDeviceSnapshots(rankTrackingConfigs.devices, input.device),
+      ),
+    )
     .groupBy(rankSnapshots.trackingKeywordId)
     .as("latest_per_keyword");
 
@@ -590,6 +603,11 @@ export async function getProjectVisibilitySnapshot(input: {
       top50: sql<number>`sum(case when ${rankSnapshots.position} <= 50 then 1 else 0 end)`,
     })
     .from(rankSnapshots)
+    .innerJoin(rankCheckRuns, eq(rankSnapshots.runId, rankCheckRuns.id))
+    .innerJoin(
+      rankTrackingConfigs,
+      eq(rankCheckRuns.configId, rankTrackingConfigs.id),
+    )
     .innerJoin(
       latestPerKeyword,
       and(
@@ -597,7 +615,12 @@ export async function getProjectVisibilitySnapshot(input: {
         eq(rankSnapshots.checkedAt, latestPerKeyword.targetCheckedAt),
       ),
     )
-    .where(snapshotScope);
+    .where(
+      and(
+        snapshotScope,
+        effectiveDeviceSnapshots(rankTrackingConfigs.devices, input.device),
+      ),
+    );
 
   // One aggregate row always comes back: tracked 0 and SQL-null sums when no
   // keyword has an in-scope snapshot yet; toCount normalizes those and the

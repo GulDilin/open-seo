@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  rankVisibilityEngineChart,
+  rankVisibilityEngineTrends,
   rankVisibilityMetrics,
 } from "./rankVisibility";
 
@@ -45,20 +45,22 @@ function engineDay(day: string, engine: "google" | "yandex", top1: number) {
   };
 }
 
-describe("rank visibility engine chart", () => {
-  it("draws one top-10 line per engine, starting at its first check day", () => {
-    const chart = rankVisibilityEngineChart([
+describe("rank visibility engine trends", () => {
+  it("groups the carried-forward days per engine, in first-appearance order", () => {
+    const trends = rankVisibilityEngineTrends([
       engineDay("2026-12-20", "google", 3),
       engineDay("2026-12-21", "google", 4),
       engineDay("2026-12-21", "yandex", 2),
     ]);
-    expect(chart.series).toEqual([
-      { key: "google", label: "Google", color: "var(--chart-1)" },
-      { key: "yandex", label: "Yandex", color: "var(--chart-2)" },
+    expect(trends.map((engine) => engine.searchEngine)).toEqual([
+      "google",
+      "yandex",
     ]);
-    expect(chart.data).toEqual([
-      { date: "2026-12-20", google: 3 },
-      { date: "2026-12-21", google: 4, yandex: 2 },
+    expect(trends[0].label).toBe("Google");
+    expect(trends[0].points.map((point) => point.day)).toEqual([
+      "2026-12-20",
+      "2026-12-21",
     ]);
+    expect(trends[1].points.map((point) => point.day)).toEqual(["2026-12-21"]);
   });
 });
